@@ -11,124 +11,66 @@
 
 ---
 
-## ⚡ Introduction
+## 🙋‍♂️ What is VisionDeskAI? (For Everyone)
 
-A true desktop assistant shouldn't make you wait. **VisionDeskAI** is a real-time, desktop-integrated AI voice agent that stays in the background and is always ready. 
+Have you ever wished you could just talk to your computer and have it show you exactly where to click? 
 
-Powered by **AssemblyAI** for state-of-the-art voice transcription and **PySide6** for a seamless, cross-platform desktop UI, VisionDeskAI acts as your ever-present companion.
+**VisionDeskAI** is a smart, transparent assistant that lives on your Windows desktop. It can see what's on your screen, listen to your questions, and physically guide your mouse to the right buttons or settings. 
+
+### Why use it?
+- **Step-by-step physical guidance**: Instead of just giving you a text answer, it draws an arrow on your screen pointing to the exact button you need to click.
+- **Voice Controlled**: Just hold a hotkey, ask a question (e.g. *"How do I change my background?"*), and it will guide you.
+- **Always Ready**: It stays invisible in the background until you need it, ensuring your computer doesn't slow down.
 
 *(Below is a placeholder for your actual app screenshot/recording. Replace `docs/demo.gif` with your actual demo!)*
-
 <div align="center">
   <img src="https://via.placeholder.com/800x400/1E1E1E/FFFFFF/?text=Your+App+Screenshot/GIF+Here" alt="VisionDeskAI Demo">
 </div>
 
-## 🏗️ Architecture
+---
 
-VisionDeskAI uses a highly responsive, multi-threaded architecture to ensure that the UI never freezes while audio is being processed in real-time.
+## 💻 For Developers & Contributors
 
-```mermaid
-graph TD
-    subgraph Frontend [Desktop UI]
-        UI[PySide6 Application]
-        Widget[Floating Desktop Widget]
-        UI --- Widget
-    end
+VisionDeskAI is a highly responsive, event-driven desktop application built with **PySide6** and powered by **Google Gemini** (Vision) and **AssemblyAI** (Voice). 
 
-    subgraph Audio Subsystem
-        Mic[User Microphone]
-        PyA[PyAudio Capture]
-        Thread[VoiceListener QThread]
-        
-        Mic -->|Raw Audio| PyA
-        PyA -->|1024 frames/chunk| Thread
-    end
+We designed it to be fully extensible. Want to understand the internal multi-threaded architecture, coordinate normalization, or how we achieve 60fps UI rendering while making network calls? 
 
-    subgraph Cloud Services
-        AAI[AssemblyAI Realtime API]
-    end
+👉 **[Read the Developer & Architecture Guide](ARCHITECTURE.md)**
 
-    Thread -->|Stream Chunks| AAI
-    AAI -->|Live Transcription| UI
-    UI -->|Execute| Action[Local Scripts / Actions]
-    
-    style Frontend fill:#1e1e1e,stroke:#333,stroke-width:2px,color:#fff
-    style Audio Subsystem fill:#003366,stroke:#005599,stroke-width:2px,color:#fff
-    style Cloud Services fill:#336600,stroke:#559900,stroke-width:2px,color:#fff
-```
+### 🚀 Quick Setup (For Developers)
 
-## ✨ Core Features
-
-- 🎙️ **Real-time Voice Processing**: High accuracy speech-to-text with continuous chunk-based processing via `pyaudio`.
-- 💻 **Desktop UI Integration**: A sleek, unobtrusive UI built on PySide6 that can float on your screen.
-- ⌨️ **Push-to-Talk & Always Listening**: Flexible audio capture tailored to your preferences.
-- 🔌 **Extensible Architecture**: Easy to connect to LLMs or custom desktop automation tools.
-
-## 🚀 Installation & Setup
-
-### 1. Prerequisites
+#### 1. Prerequisites
 - **Python 3.10** or higher
-- **Git** installed on your system
+- **Git**
 - A working microphone
 
-### 2. Clone the Repository
+#### 2. Clone & Install
 ```bash
 git clone https://github.com/Jimmy1-arch/VisionDeskAI.git
 cd VisionDeskAI
-```
 
-### 3. Setup Virtual Environment (Recommended)
-```bash
+# Set up virtual environment
 python -m venv venv
+.\venv\Scripts\activate  # Windows
 
-# On Windows:
-.\venv\Scripts\activate
-# On macOS/Linux:
-source venv/bin/activate
-```
-
-### 4. Install Dependencies
-```bash
+# Install dependencies
 pip install -r requirements.txt
 ```
-> **Note for Windows Users**: PyAudio might require C++ Build Tools. If `pip install pyaudio` fails, download the pre-compiled `.whl` from Christoph Gohlke's repository or run `pipwin install pyaudio`.
+> **Note**: PyAudio might require C++ Build Tools on Windows.
 
-### 5. Configuration
+#### 3. Configuration
+You will need an **AssemblyAI API Key** for voice transcription and a **Google Gemini API Key** for the vision AI.
+Set them in your environment variables or in a `.env` file in the root directory:
 
-VisionDeskAI uses AssemblyAI for transcription. 
-Sign up at [AssemblyAI](https://www.assemblyai.com/) to get your free API key.
-
-Set the API key in your environment variables:
-
-**Windows (Command Prompt):**
-```cmd
-set ASSEMBLYAI_API_KEY=your-api-key
+```env
+ASSEMBLYAI_API_KEY=your-assemblyai-key
+GEMINI_API_KEY=your-gemini-key
 ```
 
-**Windows (PowerShell):**
-```powershell
-$env:ASSEMBLYAI_API_KEY="your-api-key"
-```
-
-**macOS/Linux:**
-```bash
-export ASSEMBLYAI_API_KEY="your-api-key"
-```
-
-## 🎮 Usage
-
-Once configured, simply run the application from the root directory:
-
+#### 4. Run the App
 ```bash
 python main.py
 ```
-*(The desktop widget will appear, and you can start interacting with your assistant).*
-
-## 🤝 Contributing
-
-Contributions, issues and feature requests are welcome!
-Feel free to check [issues page](https://github.com/Jimmy1-arch/VisionDeskAI/issues). 
 
 ## 📜 License
-
-This project is open-sourced under the [MIT License](LICENSE).
+Open-sourced under the [MIT License](LICENSE).
