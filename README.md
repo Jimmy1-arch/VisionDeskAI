@@ -22,7 +22,7 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 
 *(Below is a placeholder for your actual app screenshot/recording. Replace `docs/demo.gif` with your actual demo!)*
 <div align="center">
-  <img src=""C:\Users\JIMMY\OneDrive\Pictures\Screenshots\Screenshot 2026-07-25 115012.png"" alt="VisionDeskAI Demo">
+  <img width="257" height="317" alt="Screenshot 2026-07-25 115012" src="https://github.com/user-attachments/assets/85011fac-46c2-4ee5-a493-43d19d6be97e" />
 </div>
 
 ---
