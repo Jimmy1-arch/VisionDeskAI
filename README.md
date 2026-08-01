@@ -6,21 +6,19 @@
   **Your AI Desktop Assistant, Always On, Always Ready**
   
   [![Python](https://img.shields.io/badge/python-%E2%89%A53.10-brightgreen)](https://www.python.org/)
+  [![PySide6](https://img.shields.io/badge/PySide6-GUI-blue.svg)](https://wiki.qt.io/Qt_for_Python)
   [![license](https://img.shields.io/github/license/Jimmy1-arch/VisionDeskAI)](LICENSE)
 </div>
 
 ---
 
-## 🙋‍♂️ What is VisionDeskAI? (For Everyone)
+## 🙋‍♂️ What is VisionDeskAI?
 
 Have you ever wished you could just talk to your computer and have it show you exactly where to click? 
 
 **VisionDeskAI** is a smart, transparent assistant that lives on your Windows desktop. It can see what's on your screen, listen to your questions, and physically guide your mouse to the right buttons or settings. 
 
-### Why use it?
-- **Step-by-step physical guidance**: Instead of just giving you a text answer, it draws an arrow on your screen pointing to the exact button you need to click.
-- **Voice Controlled**: Just hold a hotkey, ask a question (e.g. *"How do I change my background?"*), and it will guide you.
-- **Always Ready**: It stays invisible in the background until you need it, ensuring your computer doesn't slow down.
+Instead of just giving you a text answer, it draws a glowing UI element on your screen pointing to the exact button you need to click, while explaining the steps out loud.
 
 *(Below is a placeholder for your actual app screenshot/recording. Replace `docs/demo.gif` with your actual demo!)*
 <div align="center">
@@ -29,48 +27,198 @@ Have you ever wished you could just talk to your computer and have it show you e
 
 ---
 
-## 💻 For Developers & Contributors
+## ✨ Core Features
 
-VisionDeskAI is a highly responsive, event-driven desktop application built with **PySide6** and powered by **Google Gemini** (Vision) and **AssemblyAI** (Voice). 
+- 🖱️ **Physical Mouse Tracking**: Analyzes your screen and physically points to the UI element you need to interact with.
+- 🎙️ **Real-time Voice Processing**: Uses AssemblyAI for high-accuracy speech-to-text with continuous chunk-based processing via `pyaudio`.
+- 👁️ **Computer Vision Integration**: Captures high-speed desktop screenshots and uses Google Gemini to locate buttons, menus, and text on your screen.
+- 💻 **Desktop UI Integration**: A sleek, unobtrusive, transparent UI built on PySide6 that can float on your screen.
+- 🗣️ **Asynchronous Voice Output**: Uses Microsoft Edge TTS to speak the AI's instructions to you in real-time.
+- ⌨️ **Global Hotkeys**: Control the assistant seamlessly via system-wide keyboard hooks, no matter what app you are currently using.
 
-We designed it to be fully extensible. Want to understand the internal multi-threaded architecture, coordinate normalization, or how we achieve 60fps UI rendering while making network calls? 
+---
 
-👉 **[Read the Developer & Architecture Guide](ARCHITECTURE.md)**
+## 🏗️ System Architecture
 
-### 🚀 Quick Setup (For Developers)
+VisionDeskAI follows a **Component-Based, Event-Driven Desktop Architecture**. It acts as a thick client connecting to Cloud AI APIs while maintaining a fluid 60fps interface.
 
-#### 1. Prerequisites
+```mermaid
+graph TD
+    subgraph Frontend [Desktop UI Layer]
+        UI[PySide6 AppController]
+        Widget[Floating Assistant Widget]
+        Bubble[Speech Bubble Widget]
+        Cam[Camera Preview Widget]
+        UI --- Widget
+        UI --- Bubble
+        UI --- Cam
+    end
+
+    subgraph Hardware Layer
+        Mic[System Microphone]
+        Mouse[Physical Mouse]
+        Screen[Desktop Screen]
+        Hotkeys[Global Keyboard Hooks]
+        
+        Mic -->|Audio Input| PyA[PyAudio]
+        Mouse -->|Click Events| Pynput[pynput]
+        Screen -->|Pixels| Mss[mss Screen Capture]
+    end
+
+    subgraph Core Logic
+        VoiceThread[VoiceListener QThread]
+        AIThread[AIWorker QThread]
+        MouseThread[MouseClickListener QThread]
+    end
+
+    subgraph Cloud AI APIs
+        AAI[AssemblyAI STT]
+        Gemini[Google Gemini 3.1 Flash Lite]
+        EdgeTTS[Microsoft Edge TTS]
+    end
+
+    PyA --> VoiceThread
+    VoiceThread -->|Stream| AAI
+    AAI -->|Text| UI
+    
+    Hotkeys -->|Trigger| UI
+    Mss -->|Image| UI
+    
+    UI -->|Image + Prompt| AIThread
+    AIThread -->|Request| Gemini
+    Gemini -->|Bounding Box + Text| UI
+    
+    UI -->|Text| EdgeTTS
+    UI -->|Wait for Click| MouseThread
+    Pynput -.-> MouseThread
+    
+    style Frontend fill:#1e1e1e,stroke:#333,stroke-width:2px,color:#fff
+    style Hardware Layer fill:#2a2a2a,stroke:#444,stroke-width:2px,color:#fff
+    style Core Logic fill:#003366,stroke:#005599,stroke-width:2px,color:#fff
+    style Cloud AI APIs fill:#336600,stroke:#559900,stroke-width:2px,color:#fff
+```
+
+---
+
+## 🔄 Interaction Workflows
+
+### 1. The Multi-Step Voice Query Workflow
+
+Here is exactly what happens under the hood when a user asks a question (e.g., *"How do I change my wallpaper?"*).
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Hotkey as Keyboard (Global Hook)
+    participant UI as AppController
+    participant Voice as VoiceListener
+    participant AAI as AssemblyAI
+    participant Gemini as Google Gemini
+    participant TTS as TTSService
+
+    User->>Hotkey: Holds Ctrl+T
+    Hotkey->>UI: Emit on_voice_down
+    UI->>Voice: Start Recording Microphone
+    User->>Voice: "How do I change my wallpaper?"
+    User->>Hotkey: Releases Ctrl+T
+    Hotkey->>UI: Emit on_voice_up
+    UI->>Voice: Stop Recording
+    Voice->>AAI: Send Audio File Bytes
+    AAI-->>Voice: Return Transcribed Text
+    Voice->>UI: Emit finished(text)
+    UI->>UI: Capture Desktop Screenshot (mss)
+    UI->>Gemini: Send Text + Base64 Screenshot
+    Gemini-->>UI: JSON (Target Coordinates & Spoken Response)
+    UI->>UI: Move Assistant Widget to Coordinates
+    UI->>TTS: Stream Spoken Response text
+    TTS-->>User: Plays Audio explanation
+```
+
+### 2. Coordinate Normalization Algorithm
+
+When Gemini analyzes the screenshot, it returns a bounding box normalized from `0` to `1000`. VisionDeskAI translates this back into absolute screen coordinates to ensure pinpoint accuracy on any display resolution.
+
+```mermaid
+flowchart LR
+    A[Gemini JSON Response\nymin: 100, xmin: 200\nymax: 150, xmax: 300] --> B[Normalize 0-1000 to Screen Size]
+    B --> C[Calculate Center X\nCalculate Bottom Y]
+    C --> D[Smooth Lerp Animation]
+    D --> E[Move Frameless PySide6 Window]
+```
+
+---
+
+## 🚀 Installation & Setup
+
+### 1. Prerequisites
 - **Python 3.10** or higher
 - **Git**
 - A working microphone
 
-#### 2. Clone & Install
+### 2. Clone & Install
 ```bash
 git clone https://github.com/Jimmy1-arch/VisionDeskAI.git
 cd VisionDeskAI
 
 # Set up virtual environment
 python -m venv venv
-.\venv\Scripts\activate  # Windows
+
+# Activate on Windows:
+.\venv\Scripts\activate  
+
+# Activate on macOS/Linux:
+source venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
 ```
-> **Note**: PyAudio might require C++ Build Tools on Windows.
+> **Note for Windows Users**: PyAudio might require C++ Build Tools. If `pip install pyaudio` fails, you can download the pre-compiled `.whl` from Christoph Gohlke's repository or use `pipwin install pyaudio`.
 
-#### 3. Configuration
-You will need an **AssemblyAI API Key** for voice transcription and a **Google Gemini API Key** for the vision AI.
-Set them in your environment variables or in a `.env` file in the root directory:
+### 3. API Configuration
+
+VisionDeskAI acts as a client that connects to powerful Cloud APIs. You will need:
+1. **AssemblyAI API Key** for voice transcription. ([Get it here](https://www.assemblyai.com/))
+2. **Google Gemini API Key** for computer vision. ([Get it here](https://aistudio.google.com/))
+
+Create a `.env` file in the root directory and add your keys:
 
 ```env
 ASSEMBLYAI_API_KEY=your-assemblyai-key
 GEMINI_API_KEY=your-gemini-key
 ```
 
-#### 4. Run the App
+### 4. Running the Application
 ```bash
 python main.py
 ```
+*(The desktop widget will appear seamlessly, and you can begin using your hotkeys!)*
+
+---
+
+## 🛠️ Internal Code Structure
+
+If you wish to fork or modify the code, here is a quick breakdown of the module domains:
+
+- `core/`: The nervous system. Contains the `AppController` which manages state transitions, handles asynchronous QThread workers, and interfaces with hardware inputs.
+- `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`).
+- `ai/`: Handles external LLM communications, complex multi-step prompting, and safely parsing JSON responses.
+- `capture/`: Interfaces with the OS to capture high-speed screenshots using the `mss` library.
+- `animation/`: Provides smooth UI kinematics. Contains tracking and math for linear interpolation (Lerp).
+
+To ensure the UI never freezes during heavy network or I/O operations, the app heavily relies on **Model-View-Controller (MVC)**, the **Observer Pattern (Signals & Slots)**, and **QThread Worker Patterns**.
+
+---
+
+## 🤝 Contributing
+
+Contributions, issues and feature requests are welcome!
+Feel free to check out the [issues page](https://github.com/Jimmy1-arch/VisionDeskAI/issues). 
+
+**Future Roadmap Ideas:**
+- Local LLM Support (e.g. Ollama or LLaVA)
+- Multi-Monitor Coordinate Support
+- Screen element caching to reduce API load
 
 ## 📜 License
-Open-sourced under the [MIT License](LICENSE).
+
+This project is open-sourced under the [MIT License](LICENSE).
