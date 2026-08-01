@@ -5,8 +5,6 @@
   
   **Your AI Desktop Assistant, Always On, Always Ready**
   
-  [English](README.md) | [中文](README_ZH.md)
-  
   [![Python](https://img.shields.io/badge/python-%E2%89%A53.10-brightgreen)](https://www.python.org/)
   [![license](https://img.shields.io/github/license/Jimmy1-arch/VisionDeskAI)](LICENSE)
 </div>
