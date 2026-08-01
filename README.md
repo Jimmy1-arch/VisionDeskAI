@@ -1,4 +1,3 @@
-<img width="481" height="362" alt="Screenshot 2026-08-01 223337" src="https://github.com/user-attachments/assets/197be2b6-fbd9-4114-8a1c-47eb418a9b76" />
 <div align="center">
   <img src="https://via.placeholder.com/800x200/000000/FFFFFF/?text=VisionDeskAI" alt="VisionDeskAI Hero Image">
   
