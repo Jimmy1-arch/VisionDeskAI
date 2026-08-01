@@ -1,0 +1,25 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+env/
+.venv/
+
+# Environment Variables (CRITICAL: Do not push API keys!)
+.env
+.env.local
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+
+# OS Generated Files
+.DS_Store
+Thumbs.db
+
+# App specific
+.first_run_done
