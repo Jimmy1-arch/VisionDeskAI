@@ -25,8 +25,6 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 <div align="center">
   <img width="257" height="317" alt="Screenshot 2026-07-25 115012" src="https://github.com/user-attachments/assets/85011fac-46c2-4ee5-a493-43d19d6be97e" />
 
-  <img width="857" height="400" alt="image" src="https://github.com/user-attachments/assets/2c0ac7a9-9c69-46b9-9d44-e38d556d9a5a" />
-
 </div>
 
 ---
