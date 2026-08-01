@@ -24,8 +24,6 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 *(Below is a placeholder for your actual app screenshot/recording. Replace `docs/demo.gif` with your actual demo!)*
 <div align="center">
   <img width="257" height="317" alt="Screenshot 2026-07-25 115012" src="https://github.com/user-attachments/assets/85011fac-46c2-4ee5-a493-43d19d6be97e" />
-  <img width="135" height="116" alt="Screenshot 2026-07-24 213406" src="https://github.com/user-attachments/assets/b587e4f5-e9dc-488f-af82-a54c8824d40b" />
-  <img width="157" height="76" alt="Screenshot 2026-07-25 090419" src="https://github.com/user-attachments/assets/895c2761-647a-450b-b05f-60a406dc0120" />
 </div>
 
 ---
