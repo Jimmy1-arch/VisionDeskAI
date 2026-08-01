@@ -1,8 +1,7 @@
 <div align="center">
   <!-- <img src="https://via.placeholder.com/800x200/000000/FFFFFF/?text=VisionDeskAI" alt="VisionDeskAI Hero Image"> -->
     <img width="481" height="362" alt="Screenshot 2026-08-01 223337" src="https://github.com/user-attachments/assets/73ade746-cab3-4a55-b6b2-247fa7b10564" />
-  # VisionDeskAI
-  
+  <!-- # VisionDeskAI -->
   **Your AI Desktop Assistant, Always On, Always Ready**
   
   [![Python](https://img.shields.io/badge/python-%E2%89%A53.10-brightgreen)](https://www.python.org/)
