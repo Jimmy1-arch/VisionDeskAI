@@ -148,6 +148,18 @@ flowchart LR
     D --> E[Move Frameless PySide6 Window]
 ```
 
+### 3. Dual Vision Modes (Blue vs. Red)
+
+VisionDeskAI contains two distinct visual reasoning engines that you can toggle on the fly using `Ctrl + Shift + C`. 
+
+**🔵 Blue Mode (Default)**
+* **Input Source**: High-speed internal Desktop Screen Capture (`mss` library).
+* **Behavior**: The AI sees what is on your digital monitor. It is optimized for UI navigation, finding buttons, reading code, and guiding your mouse across the operating system.
+
+**🔴 Red Mode (Physical World)**
+* **Input Source**: Connected Webcam / Camera (`cv2` OpenCV capture).
+* **Behavior**: The AI switches its eyes to your physical webcam. A camera preview window opens on your screen. The AI can now see objects in the real world (e.g., holding up a physical mouse or a piece of hardware) and draw bounding boxes on the live camera feed to guide your physical actions!
+
 ---
 
 ## 🚀 Installation & Setup
@@ -194,6 +206,17 @@ GEMINI_API_KEY=your-gemini-key
 python main.py
 ```
 *(The desktop widget will appear seamlessly, and you can begin using your hotkeys!)*
+
+### 5. ⌨️ Hotkey Controls (How to Use)
+Once the app is running in the background, use these global hotkeys from anywhere on your computer to interact with the assistant:
+
+| Hotkey | Action | Description |
+|--------|--------|-------------|
+| `Ctrl + Space` | **Text Query** | Opens the input box to type a question manually. |
+| `Ctrl + T` | **Voice Push-To-Talk** | Hold this down, speak your question out loud, and release to send it. |
+| `Ctrl + Shift + Space` | **Focus Mode** | Brings the assistant into focus or minimizes it. |
+| `Ctrl + Shift + C` | **Toggle Mode** | Switches the AI's interaction mode. |
+| `Ctrl + Escape` | **Abort Task** | Instantly stops the current AI process or speech. |
 
 ---
 
