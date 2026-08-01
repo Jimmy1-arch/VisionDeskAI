@@ -1,0 +1,80 @@
+import time
+import keyboard
+from PySide6.QtCore import QObject, Signal, QThread
+from utils.logger import setup_logger
+
+logger = setup_logger("HotkeyManager")
+
+class HotkeyManager(QObject):
+    text_hotkey_pressed = Signal()
+    voice_blue_hotkey_down = Signal()
+    voice_blue_hotkey_up = Signal()
+
+    focus_hotkey_pressed = Signal()
+    mode_hotkey_pressed = Signal()
+    abort_hotkey_pressed = Signal()
+
+    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+t', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape'):
+        super().__init__()
+        self.text_hotkey = text_hotkey
+        self.voice_blue_hotkey = voice_blue_hotkey
+        self.focus_hotkey = focus_hotkey
+        self.mode_hotkey = mode_hotkey
+        self.abort_hotkey = abort_hotkey
+
+    def start(self):
+        try:
+            keyboard.add_hotkey(self.text_hotkey, self._on_text_hotkey)
+
+            keyboard.add_hotkey(self.focus_hotkey, self._on_focus_hotkey)
+            keyboard.add_hotkey(self.mode_hotkey, self._on_mode_hotkey)
+            keyboard.add_hotkey(self.abort_hotkey, self._on_abort_hotkey)
+            
+            # PTT Support
+            keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
+            base_key = self.voice_blue_hotkey.split('+')[-1]
+            keyboard.on_release_key(base_key, lambda e: self._on_voice_blue_up())
+            
+            logger.info(f"Registered text hotkey: {self.text_hotkey}")
+            logger.info(f"Registered voice blue hotkey (PTT): {self.voice_blue_hotkey}")
+
+            logger.info(f"Registered focus hotkey: {self.focus_hotkey}")
+            logger.info(f"Registered mode toggle hotkey: {self.mode_hotkey}")
+            logger.info(f"Registered abort hotkey: {self.abort_hotkey}")
+        except ImportError as e:
+            logger.error("Failed to register hotkey. Are you running as Administrator?")
+            raise e
+
+    def _on_text_hotkey(self):
+        logger.info(f"Text hotkey {self.text_hotkey} pressed!")
+        self.text_hotkey_pressed.emit()
+        
+    def _on_voice_blue_down(self):
+        logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} DOWN!")
+        self.voice_blue_hotkey_down.emit()
+        
+    def _on_voice_blue_up(self):
+        logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} UP!")
+        self.voice_blue_hotkey_up.emit()
+        
+
+    def _on_focus_hotkey(self):
+        logger.info(f"Focus hotkey {self.focus_hotkey} pressed!")
+        self.focus_hotkey_pressed.emit()
+
+    def _on_mode_hotkey(self):
+        logger.info(f"Mode toggle hotkey {self.mode_hotkey} pressed!")
+        self.mode_hotkey_pressed.emit()
+        
+    def _on_abort_hotkey(self):
+        logger.info(f"Abort hotkey {self.abort_hotkey} pressed!")
+        self.abort_hotkey_pressed.emit()
+
+    def stop(self):
+        try:
+            if self.ptt_monitor:
+                self.ptt_monitor.stop()
+            keyboard.remove_all_hotkeys()
+            logger.info("Removed all hotkeys.")
+        except Exception as e:
+            logger.error(f"Error removing hotkeys: {e}")

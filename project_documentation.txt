@@ -1,0 +1,431 @@
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+
+Project Title: Clicky (VisionDesk AI)
+Purpose: A lightweight, ultra-fast Windows desktop AI companion that visually tracks the system mouse cursor and actively understands on-screen context to provide highly precise, step-by-step assistance.
+Problem Statement: Non-technical users often struggle to locate UI elements, settings, or resolve errors on their computers. Traditional assistants provide text-based answers, but users need physical, visual guidance to solve on-screen tasks.
+Objectives: 
+- Provide an omnipresent floating AI assistant.
+- Process natural language (text or voice) combined with live screen context.
+- Guide users by physically pointing to target UI elements and narrating instructions.
+Target Users: Non-technical Windows users who need intuitive, step-by-step software assistance.
+Business Use Case: Accessibility tool, automated interactive tutorial system, customer support aid, and general desktop productivity enhancer.
+Key Features:
+- Floating AI Companion (cursor following).
+- Interaction Modes: Text Mode, Voice Mode (Blue - concise step-by-step), Voice Mode (Red - detailed/camera mode).
+- Voice Feedback & Waveform Animations.
+- Physical Mouse Tracking & Pointing.
+- Contextual Vision via Google Gemini.
+Functional Requirements:
+- The app must capture the screen instantly upon user query.
+- The app must parse AI coordinates and convert them to screen coordinates.
+- The app must play text-to-speech audio seamlessly.
+Non-Functional Requirements:
+- Ultra-fast response times.
+- Non-intrusive, transparent UI overlay that is click-through.
+Technologies Used: Python, PySide6 (Qt).
+Software Stack: Python 3.11+.
+Programming Languages: Python.
+Frameworks: PySide6.
+Libraries: mss, Pillow, keyboard, pynput, python-dotenv, google-genai, assemblyai, edge-tts, pygame, opencv-python, pyperclip.
+Third-Party Services: Google Gemini API (gemini-3.1-flash-lite), AssemblyAI API, Microsoft Edge TTS.
+Overall Summary: Clicky is an innovative desktop agent that marries computer vision (Gemini) with real-time UI manipulation (PySide6 overlay) to create an interactive, physical assistant for Windows users.
+
+================================================================================
+2. COMPLETE PROJECT STRUCTURE
+================================================================================
+
+d:\Clicky
+|-- .env                     : Purpose: Stores secret environment variables (API keys). Why it exists: Security best practice.
+|-- .env.example             : Purpose: Template for the .env file.
+|-- .first_run_done          : Purpose: Marker file to indicate onboarding tutorial completion.
+|-- Clicky.spec              : Purpose: PyInstaller specification file for building the executable.
+|-- README.md                : Purpose: Project documentation and setup instructions.
+|-- build.py                 : Purpose: Build script to compile the project into a standalone executable.
+|-- main.py                  : Purpose: Entry point of the application. Initializes the QT Application and core controller.
+|-- requirements.txt         : Purpose: Python dependency list.
+|-- test_blur.py             : Purpose: Scratch pad/test file (Not Determinable from Source Code usage).
+|-- ai/                      : Purpose: Handles all external AI API communications and parsing.
+|   |-- gemini_client.py     : Purpose: Wraps the Google GenAI client, formulates prompts, and calls Gemini.
+|   |-- parser.py            : Purpose: Parses the JSON response from Gemini.
+|   |-- prompts.py           : Purpose: Contains the SYSTEM_PROMPT detailing the strict JSON schema and behavior for Gemini.
+|-- animation/               : Purpose: Handles UI coordinate mathematics and interpolation.
+|   |-- cursor_follow.py     : Purpose: Background tracker that continuously emits the current system cursor position.
+|   |-- transitions.py       : Purpose: Math utilities like Linear Interpolation (Lerp) for smooth movement.
+|-- capture/                 : Purpose: Handles screen and image capture.
+|   |-- screenshot.py        : Purpose: Wraps the `mss` library to take ultra-fast desktop screenshots.
+|-- core/                    : Purpose: Contains the central business logic, state management, and orchestration.
+|   |-- controller.py        : Purpose: The brain of the app (`AppController`). Connects UI, AI, and hardware events.
+|   |-- mouse_listener.py    : Purpose: Listens for physical mouse clicks (used for advancing multi-step tasks).
+|   |-- state.py             : Purpose: Defines the `AppState` enum (IDLE, LISTENING, PROCESSING, ANSWERING, etc.).
+|   |-- tts_service.py       : Purpose: Handles Text-to-Speech generation and asynchronous audio playback via PyGame.
+|   |-- voice_listener.py    : Purpose: Records microphone audio and transcribes it using AssemblyAI.
+|-- ui/                      : Purpose: Contains all PySide6 custom widgets.
+|   |-- assistant.py         : Purpose: The floating animated dot/arrow widget that follows the cursor.
+|   |-- bubble.py            : Purpose: The speech bubble widget that displays the AI's textual answer.
+|   |-- camera_preview.py    : Purpose: A live webcam feed widget used for "Red Mode" physical object queries.
+|   |-- input_box.py         : Purpose: The frameless text input field for Text Mode.
+|   |-- overlay.py           : Purpose: A transparent full-screen overlay for highlighting screen regions.
+|-- utils/                   : Purpose: General utility modules.
+    |-- hotkeys.py           : Purpose: Manages system-wide global hotkeys using the `keyboard` module.
+    |-- logger.py            : Purpose: Standardized logging configuration.
+
+================================================================================
+3. SYSTEM ARCHITECTURE
+================================================================================
+
+Architecture Pattern: Component-Based, Event-Driven Desktop Architecture.
+Client-Server Architecture: The application acts as a thick client connecting to Cloud AI APIs (Gemini, AssemblyAI).
+Layered Architecture:
+1. Presentation/UI Layer: PySide6 widgets (`ui/`).
+2. Orchestration Layer: `AppController` (`core/`).
+3. Hardware Interface Layer: `keyboard`, `pynput`, `mss`, OpenCV (`capture/`, `core/`, `utils/`).
+4. External Service Layer: `GeminiClient`, `VoiceListener`, `TTSService`.
+
+Dependency Flow:
+Hardware (Keyboard/Mouse) -> utils/hotkeys.py -> core/controller.py -> ai/gemini_client.py -> ui/assistant.py & ui/bubble.py
+
+Communication Flow:
+Event-driven using PySide6 Signals and Slots. Background threads emit signals when tasks (like AI network calls or audio recording) complete, which the main GUI thread catches to update the UI safely.
+
+ASCII Diagram:
++-------------------+        +--------------------+        +--------------------+
+| Hardware Inputs   | -----> |   AppController    | -----> |   PySide6 UI       |
+| (Hotkeys/Mouse)   | (Signals)| (Orchestrator)     | (Signals)| (Assistant/Bubble) |
++-------------------+        +--------------------+        +--------------------+
+                                |              |
+                                v              v
+                    +----------------+   +-----------------+
+                    | AI Services    |   | Device Services |
+                    | (Gemini/TTS)   |   | (Screen/Mic)    |
+                    +----------------+   +-----------------+
+
+================================================================================
+4. APPLICATION WORKFLOW
+================================================================================
+
+1. Application initialization: `main.py` loads env variables, initializes `QApplication`, `AppController`, and `HotkeyManager`.
+2. Loading process: Controller initializes UI widgets (hidden or idle), starts `CursorTracker` (60fps), and initializes AI/TTS services. If it's the first run, the tutorial triggers.
+3. User interaction: User presses a hotkey (e.g., Ctrl+Space for Text, Ctrl+T for Voice).
+4. Routing: `HotkeyManager` catches global keypress, emits signal to `AppController`.
+5. Input Gathering: Controller changes state to `LISTENING`. Shows `InputBox` or starts `VoiceListener`.
+6. Data Capture: Once input is submitted, Controller changes state to `PROCESSING`. Calls `screenshot.py` to capture screen (or grabs frame from `CameraPreviewWidget`).
+7. API communication: Controller spawns `AIWorker` QThread. `GeminiClient` resizes image, appends system prompt and context, and calls Gemini API.
+8. Response Parsing: `parser.py` extracts JSON from AI response.
+9. UI updates: Controller calculates target screen coordinates based on bounding box. Moves Assistant/Bubble.
+10. Feedback: `TTSService` speaks the response. If the task requires more steps, `MouseClickListener` starts waiting for a user click to proceed.
+
+================================================================================
+5. FRONTEND ARCHITECTURE
+================================================================================
+
+Framework: PySide6 (Qt for Python).
+Routing: N/A (Single desktop view).
+Layout: Frameless, transparent, always-on-top widgets positioned absolutely based on screen coordinates.
+Components:
+- `AssistantWidget`: A custom-drawn QWidget. Uses `QPainter` to draw a glowing circle with breathing animations, a directional arrow, or an audio waveform based on state.
+- `SpeechBubble`: Contains a custom `ArrowWidget` and a `QLabel` for text. Adapts colors based on "Red" or "Blue" mode. Includes logic to clamp its position within screen bounds.
+- `CameraPreviewWidget`: Uses OpenCV to read webcam frames, converts them to QImage, and draws a custom HUD (gradient title bar, red glowing border, blinking REC dot).
+- `InputBox`: A stylized, translucent QLineEdit.
+
+State Management: Centralized in `AppController` using `AppState` enum. UI components check this state (passed down or synced) to adjust visual styles (e.g., stopping breathing animation during processing).
+Rendering Process: Hardware-accelerated via Qt. Animations utilize `QTimer` invoking `update()` to trigger `paintEvent` repaints at 60fps.
+
+================================================================================
+6. BACKEND ARCHITECTURE
+================================================================================
+
+Server startup: Local desktop execution.
+Entry point: `main.py`.
+Controllers: `AppController` manages all business logic, threading, and state transitions.
+Services: 
+- `GeminiClient`: Multimodal LLM integration.
+- `TTSService`: Async edge-tts stream handling and PyGame audio playback.
+- `VoiceListener`: PyAudio recording and AssemblyAI transcription.
+Threading: Heavy operations (AI network calls, listening to mouse clicks, audio transcription) are offloaded to `QThread` classes (`AIWorker`, `MouseClickListener`, `VoiceListener`) to prevent GUI freezing.
+Error Handling: Network failures return fallback JSON dicts preventing crashes. TTS stream errors are caught and logged.
+Logging: Custom logger in `utils/logger.py` outputs to stdout.
+
+================================================================================
+7. DATABASE ARCHITECTURE
+================================================================================
+
+Not Determinable from Source Code. The application is completely stateless across sessions (excluding the `.first_run_done` marker file). It does not utilize a database schema, tables, or ORMs.
+
+================================================================================
+8. API DOCUMENTATION
+================================================================================
+
+The application consumes external APIs rather than hosting them.
+1. Google Gemini API:
+- Endpoint: `models.generate_content` (via google-genai SDK).
+- Method: Multimodal POST.
+- Request Body: System Prompt + Task History + Current Instruction + Resized Image.
+- Response: JSON containing target coordinates, spoken explanation, and task status.
+2. AssemblyAI API:
+- Purpose: Speech-to-Text.
+- Used in `VoiceListener` to transcribe recorded WAV files.
+3. Edge TTS (Microsoft):
+- Purpose: Text-to-Speech.
+- Streams audio chunks asynchronously based on text input.
+
+================================================================================
+9. MODULE DOCUMENTATION
+================================================================================
+
+- ai/: Translates screen images and user intent into actionable coordinate data using LLMs.
+- animation/: Provides smooth UI kinematics. `CursorTracker` polls system cursor; `transitions.py` provides math.
+- capture/: Interfaces with the OS to capture high-speed screenshots (`mss` library).
+- core/: The nervous system. Manages state, handles asynchronous workers, and interfaces with hardware inputs (mouse/voice).
+- ui/: Visual presentation layer. Entirely custom-drawn Qt widgets.
+- utils/: Global hotkey registration bypassing standard window focus limitations.
+
+================================================================================
+10. FUNCTION CALL TRACE
+================================================================================
+
+Example: User Voice Query Workflow
+HotkeyManager._on_voice_blue_down
+↓
+AppController.on_voice_blue_down
+↓
+Instantiates VoiceListener (starts QThread)
+↓
+User releases hotkey -> HotkeyManager._on_voice_blue_up
+↓
+AppController.on_voice_blue_up -> VoiceListener.stop_recording
+↓
+VoiceListener thread finishes transcription, emits finished(text)
+↓
+AppController.on_question_submitted(text)
+↓
+capture_screen() (from mss)
+↓
+Instantiates AIWorker (starts QThread)
+↓
+GeminiClient.ask_screen_question()
+↓
+Queries Google API -> parser.py parses JSON
+↓
+AIWorker emits finished(dict)
+↓
+AppController.on_ai_finished()
+↓
+Moves UI to calculated coordinates, shows SpeechBubble
+↓
+TTSService.speak()
+
+================================================================================
+11. DATA FLOW
+================================================================================
+
+User (Speaks) 
+↓
+Microphone (PyAudio captures frames)
+↓
+Memory Buffer (Bytes)
+↓
+AssemblyAI (Cloud STT)
+↓
+Text Query
+↓
+Controller + Screen Capture (PIL Image)
+↓
+Gemini 3.1 Flash Lite (Cloud Vision LLM)
+↓
+JSON Object (Coordinates, Spoken Text)
+↓
+Controller computes screen-space coordinates
+↓
+UI moves to coordinate
+↓
+TTSService processes Spoken Text
+↓
+Edge-TTS (Cloud) returns Audio Stream
+↓
+PyGame plays audio to User.
+
+================================================================================
+12. AUTHENTICATION & AUTHORIZATION
+================================================================================
+
+- No user authentication system exists within the application.
+- API Authorization is handled via API keys stored in `.env` (`GEMINI_API_KEY`, `ASSEMBLYAI_API_KEY`).
+- System Authorization: The application requires Windows Administrator privileges to hook global keyboard events.
+
+================================================================================
+13. FILE-BY-FILE ANALYSIS
+================================================================================
+
+- main.py: Entry point. Sets up Qt Application, Controller, and starts Hotkey loop.
+- core/controller.py: The massive orchestrator. Contains `AIWorker` thread, manages all UI widgets, handles multi-step task logic, computes absolute screen coordinates from normalized AI coordinates.
+- core/tts_service.py: Manages a background asyncio event loop to stream edge-tts chunks. Emits volume levels for UI syncing.
+- core/voice_listener.py: QThread that records audio via pyaudio while a hotkey is held, saves to temp file, sends to AssemblyAI.
+- core/mouse_listener.py: QThread using pynput to block and wait for a single left mouse click to advance multi-step tasks.
+- ai/gemini_client.py: Resizes screenshots, builds complex multi-step prompts, and invokes Google's SDK.
+- ai/parser.py: Cleans markdown formatting and parses JSON safely.
+- ai/prompts.py: The core system prompt defining the persona and strict JSON schema required by the app.
+- ui/assistant.py: Complex QPainter drawing logic for the main floating companion (handles breathing, waveform, and spinner states).
+- ui/bubble.py: A QWidget acting as a speech bubble. Manages clamping to screen bounds so text is never cut off.
+- ui/camera_preview.py: Uses OpenCV to draw a stylized webcam feed for real-world object assistance.
+- capture/screenshot.py: Uses mss to grab the primary virtual desktop at high speed.
+- utils/hotkeys.py: Binds global system hotkeys using `keyboard`.
+
+================================================================================
+14. CLASS DOCUMENTATION
+================================================================================
+
+- AppController (QObject): 
+  - Purpose: Main application brain.
+  - Properties: state, target_pos, current_task, task_history, ai_client, tts, UI widgets.
+  - Methods: on_text_hotkey, on_question_submitted, on_ai_finished, continue_task.
+- TTSService (QObject):
+  - Purpose: Async text-to-speech.
+  - Methods: speak(text), stop(), _speak_coro().
+- AssistantWidget (QWidget):
+  - Purpose: Visual companion.
+  - Properties: app_state, breathe_scale, wave_heights.
+  - Methods: paintEvent, set_state, update_breathing.
+- VoiceListener (QThread):
+  - Purpose: Records and transcribes audio.
+  - Methods: run(), stop_recording().
+- GeminiClient:
+  - Purpose: AI interface.
+  - Methods: ask_screen_question().
+
+================================================================================
+15. FUNCTION DOCUMENTATION
+================================================================================
+
+- AppController.on_ai_finished(result):
+  - Purpose: Process the AI response.
+  - Logic: Extracts target_coordinates [ymin, xmin, ymax, xmax] (normalized 0-1000). Calculates absolute screen X/Y based on virtual screen geometry. Moves the assistant. Triggers TTS. Decides if task is complete or requires waiting for user click.
+- TTSService._speak_coro(text, voice):
+  - Purpose: Async coroutine to stream TTS.
+  - Logic: Splits text into sentences. Spawns producer task to fetch audio chunks from edge-tts. Consumes chunks and plays via pygame.mixer. Handles barge-in cancellation.
+- AssistantWidget.paintEvent(event):
+  - Purpose: Renders the companion.
+  - Logic: Checks app_state. Draws gradient glow. Draws triangle (IDLE), spinner (PROCESSING), or animated waveform bars (LISTENING/ANSWERING).
+
+================================================================================
+16. ALGORITHMS
+================================================================================
+
+- Coordinate Normalization Algorithm:
+  AI returns bounding box [ymin, xmin, ymax, xmax] scaled 0 to 1000.
+  Screen X = ((xmin + xmax) / 2 / 1000) * screen_width + screen_offset_x
+  Screen Y = (ymax / 1000) * screen_height + screen_offset_x
+  This centers the pointer horizontally but targets the bottom edge vertically so the bubble doesn't occlude the element.
+- Smooth Following Algorithm (Lerp):
+  New Pos = Current Pos + (Target Pos - Current Pos) * 0.15
+  Executed every 16ms to create fluid motion.
+- Volume Simulation Algorithm:
+  When TTS is playing, random RMS values are generated (0.3 to 0.8) and emitted to the UI to drive the waveform animation, creating the illusion of synchronized lip-sync/volume.
+
+================================================================================
+17. DESIGN PATTERNS
+================================================================================
+
+- Model-View-Controller (MVC): Segregated UI widgets (View) from AppController (Controller) and AI Logic (Model).
+- Observer Pattern (Signals & Slots): Ubiquitous across the app. UI reacts to state changes emitted by background threads without direct coupling.
+- Worker Thread Pattern: QThreads (`AIWorker`, `VoiceListener`) are used to perform blocking I/O (network/hardware) keeping the main GUI responsive.
+- State Machine: `AppState` manages distinct operational modes limiting concurrent overlaps (e.g., cannot trigger text mode while answering).
+
+================================================================================
+18. EXTERNAL DEPENDENCIES
+================================================================================
+
+- PySide6 (>=6.6.0): Core GUI framework.
+- mss (>=9.0.1): High-speed screen capture.
+- Pillow (>=10.2.0): Image manipulation and resizing.
+- keyboard (>=0.13.5): Global hotkey registration.
+- pynput (>=1.7.6): System-wide mouse click listening.
+- python-dotenv (>=1.0.1): Loading API keys.
+- google-genai (>=0.3.0): Interacting with Gemini.
+- pyinstaller (>=6.0.0): Executable bundling.
+- qasync: Asyncio integration for Qt.
+- pyperclip (>=1.8.2): Clipboard manipulation for copied text.
+- edge-tts: Microsoft TTS API wrapper.
+- assemblyai: Speech-to-text API.
+- pygame: Audio playback engine.
+- opencv-python (cv2): Camera capture.
+
+================================================================================
+19. CONFIGURATION
+================================================================================
+
+- Environment Variables: Required variables are `GEMINI_API_KEY` and `ASSEMBLYAI_API_KEY` stored in `.env`.
+- Build Configuration: `Clicky.spec` defines hidden imports (`pynput.keyboard._win32`, etc.) and data files (`.env`) required for PyInstaller to build correctly. `build.py` automates the PyInstaller command with `--noconsole` and `--onefile`.
+
+================================================================================
+20. SECURITY
+================================================================================
+
+- Secrets Management: Uses dotenv to prevent hardcoded API keys in source code.
+- Permissions: Requires Administrator execution to securely hook low-level Windows keyboard events (preventing standard apps from intercepting them).
+- Data Privacy: Screenshots are processed in memory and sent directly to Google over HTTPS; they are not saved locally to disk.
+
+================================================================================
+21. PERFORMANCE
+================================================================================
+
+- Image Optimization: Screenshots are captured natively in C via `mss`, then resized to 1024x1024 using Pillow (BILINEAR) before network transmission to massively reduce payload size and API latency without sacrificing OCR quality.
+- Concurrency: TTS chunks are streamed asynchronously. Playback begins as soon as the first sentence is received, masking network latency.
+- Drawing Optimization: PySide6 QPainter uses antialiasing and optimized clipping paths rather than heavy drop shadow effects on every frame.
+
+================================================================================
+22. ERROR HANDLING
+================================================================================
+
+- Fallback Responses: If `parser.py` fails to decode JSON (hallucination), it catches the exception and returns a safe fallback dictionary instructing the user that the screen was misunderstood, preventing a hard crash.
+- Network Failures: `GeminiClient` wraps the API call in a try/except, returning a populated error object that the UI can gracefully render and speak.
+- Hotkey Collisions: `keyboard` exceptions are caught on startup prompting the user regarding Administrator privileges.
+
+================================================================================
+23. COMPLETE FEATURE WORKFLOW
+================================================================================
+
+Feature: Multi-step UI Navigation via Voice
+1. User Action: User holds `Ctrl+T` and speaks "How do I change my background?"
+2. Frontend: `AssistantWidget` transforms into an audio waveform responding to mic volume.
+3. API/Backend: `VoiceListener` records, sends to AssemblyAI, gets text.
+4. Business Logic: `AppController` captures screen, sends text + image + task history to Gemini.
+5. API: Gemini returns target coordinates of the Windows "Settings" gear icon and sets `is_task_complete` to false.
+6. UI Update: `AssistantWidget` moves directly over the Settings icon. `SpeechBubble` appears saying "Click here to open Settings". TTS speaks the phrase.
+7. Wait State: `MouseClickListener` blocks until the user clicks the Settings icon.
+8. Continuation: Upon click, `AppController` waits 500ms for UI to settle, takes a new screenshot, and sends a follow-up prompt to Gemini. Cycle repeats until `is_task_complete` is true.
+
+================================================================================
+24. DEPLOYMENT
+================================================================================
+
+Build Process: Executed via `python build.py`.
+Environment Setup: Requires Python 3.11+, installing `requirements.txt`.
+Production Configuration: PyInstaller compiles everything into `dist/Clicky.exe`. The executable operates entirely stand-alone (no terminal window) but requires the `.env` file to be present (or bundled).
+
+================================================================================
+25. CODE QUALITY REVIEW
+================================================================================
+
+- Folder Organization: Excellent separation by domain (ai, ui, core, capture, utils).
+- Maintainability: Centralized controller (`AppController`) is getting large (~370 lines). State machine logic and UI orchestration are tightly coupled in this file.
+- Scalability: The modular nature of `ai/` and `core/` means adding local LLMs (like Ollama) would require minimal structural changes.
+- Best Practices: Extensive use of thread-safe Qt Signals. Proper environment variable usage.
+- Technical Debt: The coordinate calculation math in `controller.py` contains magic numbers (offset by 25px, clamping logic) that could be abstracted into a geometry utility class.
+
+================================================================================
+26. FUTURE IMPROVEMENTS
+================================================================================
+
+- Abstract `AppController` into smaller managers (e.g., `UIManager`, `TaskOrchestrator`).
+- Add support for local vision models (e.g., Moondream or LLaVA via Ollama) to remove internet dependency.
+- Implement caching for static screen elements to reduce API costs.
+- Support multi-monitor coordinate targeting (currently targets primary screen or camera bounding box).
+
+================================================================================
+27. CONCLUSION
+================================================================================
+
+Clicky (VisionDesk AI) is a highly responsive, well-architected desktop application that brilliantly leverages modern multimodal LLMs to create a physical, interactive user experience. By utilizing an event-driven architecture with PySide6 and asynchronous I/O offloading, the application maintains a fluid 60fps UI while performing heavy background network and hardware tasks. The strict JSON prompting schema ensures the AI acts predictably as a control system for the UI layer. The codebase is clean, well-segmented, and ready for further production hardening and feature expansion.
+================================================================================
