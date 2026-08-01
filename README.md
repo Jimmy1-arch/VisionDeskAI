@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="https://via.placeholder.com/800x200/000000/FFFFFF/?text=VisionDeskAI" alt="VisionDeskAI Hero Image">
-  
+  <!-- <img src="https://via.placeholder.com/800x200/000000/FFFFFF/?text=VisionDeskAI" alt="VisionDeskAI Hero Image"> -->
+    <img width="481" height="362" alt="Screenshot 2026-08-01 223337" src="https://github.com/user-attachments/assets/73ade746-cab3-4a55-b6b2-247fa7b10564" />
   # VisionDeskAI
   
   **Your AI Desktop Assistant, Always On, Always Ready**
@@ -23,8 +23,6 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 *(Below is a placeholder for your actual app screenshot/recording. Replace `docs/demo.gif` with your actual demo!)*
 <div align="center">
   <img width="257" height="317" alt="Screenshot 2026-07-25 115012" src="https://github.com/user-attachments/assets/85011fac-46c2-4ee5-a493-43d19d6be97e" />
-  
-  <img width="481" height="362" alt="Screenshot 2026-08-01 223337" src="https://github.com/user-attachments/assets/73ade746-cab3-4a55-b6b2-247fa7b10564" />
 </div>
 
 ---
