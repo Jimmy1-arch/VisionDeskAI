@@ -15,7 +15,7 @@
 
 ## 🙋‍♂️ What is VisionDeskAI?
 
-Have you ever wished you could just talk to your computer and have it show you exactly where to click? 
+**Have you ever wished you could just talk to your computer and have it show you exactly where to click?**
 
 **VisionDeskAI** is a smart, transparent assistant that lives on your Windows desktop. It can see what's on your screen, listen to your questions, and physically guide your mouse to the right buttons or settings. 
 
