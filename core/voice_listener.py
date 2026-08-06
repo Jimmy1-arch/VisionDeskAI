@@ -5,6 +5,7 @@ import pyaudio
 import assemblyai as aai
 from PySide6.QtCore import QThread, Signal
 from utils.logger import setup_logger
+from utils.config import ConfigManager
 
 logger = setup_logger("VoiceListener")
 
@@ -16,7 +17,7 @@ class VoiceListener(QThread):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.recording = True
-        aai.settings.api_key = os.getenv("ASSEMBLYAI_API_KEY")
+        aai.settings.api_key = ConfigManager.get_api_key("ASSEMBLYAI_API_KEY")
         
     def run(self):
         logger.info("VoiceListener started recording (PTT).")
@@ -64,8 +65,9 @@ class VoiceListener(QThread):
             with open(temp_path, "wb") as f:
                 f.write(wav_io.getvalue())
                 
+            config = aai.TranscriptionConfig(language_detection=True)
             transcriber = aai.Transcriber()
-            transcript = transcriber.transcribe(temp_path)
+            transcript = transcriber.transcribe(temp_path, config=config)
             
             if transcript.error:
                 self.error.emit(transcript.error)

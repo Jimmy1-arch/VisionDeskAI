@@ -15,6 +15,7 @@ from ai.gemini_client import GeminiClient
 from core.state import AppState
 from core.mouse_listener import MouseClickListener
 from utils.logger import setup_logger
+from utils.window_manager import get_active_window_title
 import pyperclip
 
 logger = setup_logger("Controller")
@@ -22,7 +23,7 @@ logger = setup_logger("Controller")
 class AIWorker(QThread):
     finished = Signal(dict)
     
-    def __init__(self, client, image, question, current_task=None, previous_instruction=None, is_detailed_mode=False, parent=None):
+    def __init__(self, client, image, question, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
@@ -30,6 +31,7 @@ class AIWorker(QThread):
         self.current_task = current_task
         self.previous_instruction = previous_instruction
         self.is_red_mode = is_detailed_mode
+        self.active_app = active_app
         
     def run(self):
         result = self.client.ask_screen_question(
@@ -37,7 +39,8 @@ class AIWorker(QThread):
             self.question, 
             self.current_task, 
             self.previous_instruction,
-            self.is_red_mode
+            self.is_red_mode,
+            self.active_app
         )
         self.finished.emit(result)
 
@@ -86,6 +89,8 @@ class AppController(QObject):
         # TTS Service
         self.tts = TTSService()
         self.tts.volume_changed.connect(self.assistant.set_audio_level)
+        self.tts.finished.connect(self.on_tts_finished)
+        self.tts.started.connect(self.on_tts_started)
         
         # Onboarding Tutorial
         if not os.path.exists('.first_run_done'):
@@ -105,7 +110,10 @@ class AppController(QObject):
             self.assistant.set_state(state.name, getattr(self, 'is_voice_mode', False))
 
     def on_text_hotkey(self):
-        if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION):
+        if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION, AppState.PROCESSING):
+            if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
+                self.ai_worker.terminate()
+                self.ai_worker.wait()
             self.tts.stop()
             self.reset_to_idle()
         elif self.state == AppState.LISTENING:
@@ -124,7 +132,10 @@ class AppController(QObject):
         
     def on_voice_blue_down(self):
         # Barge-in logic: Interrupt current speech if active
-        if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION):
+        if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION, AppState.PROCESSING):
+            if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
+                self.ai_worker.terminate()
+                self.ai_worker.wait()
             self.tts.stop()
             self.reset_to_idle()
             
@@ -218,8 +229,10 @@ class AppController(QObject):
         # Capture screen or webcam
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
+            active_app = None
         else:
             image = capture_screen()
+            active_app = get_active_window_title()
         
         # Run AI in background thread
         self.ai_worker = AIWorker(
@@ -229,6 +242,7 @@ class AppController(QObject):
             current_task=self.current_task,
             previous_instruction=self.task_history if self.task_history else self.previous_instruction,
             is_detailed_mode=self.is_red_mode,
+            active_app=active_app,
             parent=self
         )
         self.ai_worker.finished.connect(self.on_ai_finished)
@@ -275,8 +289,8 @@ class AppController(QObject):
         
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
             
-        self.bubble.show_message(answer_text, self.target_pos)
-        self.assistant.hide()
+        self._pending_bubble_text = answer_text
+        self._pending_target_pos = self.target_pos
         
         # Use spoken_explanation if available, otherwise fallback to the short answer
         spoken_text = result.get("spoken_explanation", answer_text)
@@ -284,7 +298,10 @@ class AppController(QObject):
         # Stop any currently playing audio before starting a new one
         self.tts.stop()
             
-        self.tts.speak(spoken_text)
+        if not spoken_text.strip():
+            self.on_tts_started()
+        else:
+            self.tts.speak(spoken_text)
         
         if answer_text:
             self.task_history.append(answer_text)
@@ -335,8 +352,10 @@ class AppController(QObject):
         # Capture new screen or webcam
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
+            active_app = None
         else:
             image = capture_screen()
+            active_app = get_active_window_title()
         
         # We pass a placeholder question since the task context is passed separately
         self.ai_worker = AIWorker(
@@ -346,11 +365,26 @@ class AppController(QObject):
             self.current_task,
             self.previous_instruction,
             self.is_red_mode,
+            active_app,
             parent=self
         )
         self.ai_worker.finished.connect(self.on_ai_finished)
         self.ai_worker.start()
         
+    def on_tts_started(self):
+        if hasattr(self, '_pending_bubble_text') and self._pending_bubble_text:
+            self.bubble.show_message(self._pending_bubble_text, self._pending_target_pos)
+            self.assistant.hide()
+            self._pending_bubble_text = None
+
+    def on_tts_finished(self):
+        if self.state == AppState.ANSWERING:
+            QTimer.singleShot(3000, self.auto_reset_if_answering)
+            
+    def auto_reset_if_answering(self):
+        if self.state == AppState.ANSWERING:
+            self.reset_to_idle()
+            
     def reset_to_idle(self):
         logger.info("Resetting to IDLE state.")
         if self.click_listener and self.click_listener.isRunning():

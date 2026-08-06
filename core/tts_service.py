@@ -5,6 +5,8 @@ import time
 import random
 import pygame
 import edge_tts
+import miniaudio
+import numpy as np
 from PySide6.QtCore import QObject, Signal
 from utils.logger import setup_logger
 
@@ -13,12 +15,14 @@ logger = setup_logger("TTSService")
 class TTSService(QObject):
     volume_changed = Signal(float)
     finished = Signal()
+    started = Signal()
 
     def __init__(self):
         super().__init__()
         pygame.mixer.init()
         self._current_task = None
         self._simulating = False
+        self._rms_values = []
         
         # Dedicated event loop for async TTS network requests
         self._loop = asyncio.new_event_loop()
@@ -39,7 +43,11 @@ class TTSService(QObject):
             self.finished.emit()
             return
             
-        logger.info(f"Speaking: '{text[:50]}...'")
+        import re
+        if re.search(r'[\u0D00-\u0D7F]', text):
+            voice = "ml-IN-SobhanaNeural"
+            
+        logger.info(f"Speaking (Voice: {voice}): '{text[:50]}...'")
         self._current_task = asyncio.run_coroutine_threadsafe(self._speak_coro(text, voice), self._loop)
 
     def stop(self):
@@ -70,10 +78,19 @@ class TTSService(QObject):
         return sentences if sentences else [text]
 
     def _simulate_volume(self):
-        """Simulate RMS volume changes for the UI waveform animation while speaking."""
+        """Sync RMS volume changes with the UI waveform animation while speaking."""
         while self._is_active:
-            if pygame.mixer.music.get_busy():
-                vol = random.uniform(0.3, 0.8)
+            if pygame.mixer.music.get_busy() and self._rms_values:
+                pos_ms = pygame.mixer.music.get_pos()
+                if pos_ms >= 0:
+                    # Each RMS window is 50ms (0.05 seconds)
+                    index = pos_ms // 50
+                    if index < len(self._rms_values):
+                        vol = self._rms_values[index]
+                    else:
+                        vol = 0.0
+                else:
+                    vol = 0.0
             else:
                 vol = 0.0
             self.volume_changed.emit(vol)
@@ -86,6 +103,7 @@ class TTSService(QObject):
         try:
             sentences = self._split_sentences(text)
             self._is_active = True
+            first_sentence = True
             
             # Start volume simulation for the waveform animation
             threading.Thread(target=self._simulate_volume, daemon=True).start()
@@ -129,10 +147,36 @@ class TTSService(QObject):
                 if not self._is_active:
                     break
 
+                # Decode audio data and generate RMS values for sync
+                try:
+                    decoded = miniaudio.decode(audio_data)
+                    samples = np.array(decoded.samples, dtype=np.int16)
+                    # 50ms chunks for sync
+                    chunk_size = int(decoded.sample_rate * 0.05) * decoded.nchannels
+                    sentence_rms = []
+                    
+                    if chunk_size > 0:
+                        for i in range(0, len(samples), chunk_size):
+                            chunk = samples[i:i+chunk_size]
+                            if len(chunk) > 0:
+                                # Simple RMS
+                                rms = np.sqrt(np.mean(chunk.astype(np.float32)**2))
+                                # Normalize slightly boosted so it looks good (max is 32768)
+                                norm_rms = min(1.0, (rms / 32768.0) * 3.0)
+                                sentence_rms.append(norm_rms)
+                    self._rms_values = sentence_rms
+                except Exception as e:
+                    logger.error(f"Failed to calculate audio RMS: {e}")
+                    self._rms_values = []
+
                 # Play the new sentence immediately
                 audio_io = io.BytesIO(audio_data)
                 pygame.mixer.music.load(audio_io)
                 pygame.mixer.music.play()
+                
+                if first_sentence:
+                    self.started.emit()
+                    first_sentence = False
                 
             # Wait for the final sentence to finish playing
             while pygame.mixer.music.get_busy() and self._is_active:

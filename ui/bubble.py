@@ -123,24 +123,35 @@ class SpeechBubble(QWidget):
         self.text_label.setText(text)
         self.adjustSize()
         
-        # Arrow tip (at x=26, y=20 relative to widget) exactly on pos
-        x = pos.x() - 26
-        y = pos.y() - 20
-        
-        # Constrain to screen bounds
         from PySide6.QtGui import QGuiApplication
+        from PySide6.QtWidgets import QBoxLayout
         screen = QGuiApplication.screenAt(pos)
         if not screen:
             screen = QGuiApplication.primaryScreen()
             
         screen_geom = screen.availableGeometry()
-        
-        # self.width() and self.height() are updated after adjustSize()
         bubble_w = self.width()
         bubble_h = self.height()
         
+        # Default: Bubble to the right of the target
+        x = pos.x() - 26
+        y = pos.y() - 20
+        is_flipped = False
+        
         if x + bubble_w > screen_geom.right():
-            x = pos.x() - bubble_w - 20
+            is_flipped = True
+            
+        if is_flipped:
+            self.layout.setAlignment(self.arrow, Qt.AlignmentFlag.AlignRight)
+            self.bottom_layout.setDirection(QBoxLayout.Direction.RightToLeft)
+            # ArrowWidget is 40x40. Tip is at x=26 relative to ArrowWidget.
+            # When RightAligned, ArrowWidget left edge is at bubble_w - 40.
+            # Tip is at (bubble_w - 40) + 26 = bubble_w - 14 relative to SpeechBubble.
+            x = pos.x() - bubble_w + 14
+        else:
+            self.layout.setAlignment(self.arrow, Qt.AlignmentFlag.AlignLeft)
+            self.bottom_layout.setDirection(QBoxLayout.Direction.LeftToRight)
+            x = pos.x() - 26
             
         if y + bubble_h > screen_geom.bottom():
             y = pos.y() - bubble_h - 20

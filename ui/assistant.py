@@ -50,20 +50,8 @@ class AssistantWidget(QWidget):
         self.update()
         
     def set_audio_level(self, level: float):
-        # level is 0.0 to 1.0
-        # Add a tiny bit of random jitter so it feels alive
-        jitter = random.uniform(0.0, 0.1) if level > 0.05 else 0.0
-        actual_level = min(1.0, level + jitter)
-        
-        base = 0.2
-        peak = base + (actual_level * 0.8)
-        self.wave_targets = [
-            base + (peak - base) * 0.3,
-            base + (peak - base) * 0.7,
-            peak,
-            base + (peak - base) * 0.7,
-            base + (peak - base) * 0.3
-        ]
+        # Store the raw audio level for the breathing animation to use
+        self.current_audio_level = level
         
     def update_breathing(self):
         self.time_counter += 0.1
@@ -78,20 +66,38 @@ class AssistantWidget(QWidget):
             # Slow breathing (IDLE)
             self.breathe_scale = 1.0 + 0.1 * math.sin(self.time_counter)
             
-        # Update waveform targets if active
+        # Update waveform heights dynamically
         if self.app_state in ("LISTENING", "PROCESSING", "ANSWERING"):
+            base = 0.2
+            level = getattr(self, 'current_audio_level', 0.0)
+            
+            # Envelope shapes the wave so the center bars are naturally taller (diamond shape)
+            envelope = [0.4, 0.7, 1.0, 0.7, 0.4]
+            
             for i in range(5):
-                # Lerp towards target
-                self.wave_heights[i] += (self.wave_targets[i] - self.wave_heights[i]) * 0.2
-                
-                # Assign new target randomly if close enough
-                if abs(self.wave_heights[i] - self.wave_targets[i]) < 0.05:
+                if level > 0.02:
+                    # Active audio: wavy effect based on real audio level
+                    peak = base + (level * 0.8)
+                    
+                    # Phase shift based on index creates the left-to-right rippling wave
+                    phase = i * 1.2
+                    # Sine wave from 0.2 to 1.0 to ensure the wave keeps moving but doesn't flatten completely
+                    wave_mult = 0.2 + 0.8 * ((math.sin(self.time_counter * 4.0 - phase) + 1.0) / 2.0)
+                    
+                    target = base + ((peak - base) * envelope[i] * wave_mult)
+                else:
+                    # No audio (e.g. idle or processing)
                     if self.app_state == "PROCESSING":
-                        self.wave_targets[i] = random.uniform(0.1, 0.5) # small jitter
-                    elif self.app_state == "LISTENING":
-                        self.wave_targets[i] = random.uniform(0.2, 1.0)
-                    elif self.app_state == "ANSWERING":
-                        self.wave_targets[i] = random.uniform(0.3, 1.0)
+                        # Gentle idle wave when processing
+                        phase = i * 1.5
+                        wave_mult = (math.sin(self.time_counter * 3.0 - phase) + 1.0) / 2.0
+                        target = base + (0.3 * envelope[i] * wave_mult)
+                    else:
+                        # Flat when just listening/answering but silent
+                        target = base
+                
+                # Lerp towards target for smooth animation
+                self.wave_heights[i] += (target - self.wave_heights[i]) * 0.3
         
         self.update()
         
@@ -120,34 +126,36 @@ class AssistantWidget(QWidget):
         
         # Draw inner icon (Arrow)
         if self.app_state == "PROCESSING":
-            # Draw circular dashed loading spinner (throbber) in discrete steps
+            # Draw continuous circular fading spinner
+            from PySide6.QtGui import QConicalGradient, QPen
+            from PySide6.QtCore import QRectF
+            
             painter.save()
             painter.translate(center)
             
-            num_lines = 12
-            active_line = int(self.time_counter * 10) % num_lines
+            # Continuous rotation: time_counter increments by 0.1 every 50ms = 2 per sec. 
+            # 2 * 180 = 360 degrees per second
+            rotation_angle = (self.time_counter * 180) % 360
+            painter.rotate(rotation_angle)
             
             spinner_radius = glow_radius * 0.25
-            dot_radius = 1.5
+            thickness = 2.5
             
-            for i in range(num_lines):
-                # Calculate distance from the active line for the fading tail effect
-                dist = (i - active_line) % num_lines
-                alpha = int(255 * (1.0 - (dist / num_lines)))
+            gradient = QConicalGradient(0, 0, 0)
+            if self.is_red_mode:
+                gradient.setColorAt(0.0, QColor(255, 100, 100, 0))
+                gradient.setColorAt(1.0, QColor(255, 100, 100, 255))
+            else:
+                gradient.setColorAt(0.0, QColor(80, 160, 255, 0))
+                gradient.setColorAt(1.0, QColor(80, 160, 255, 255))
                 
-                if self.is_red_mode:
-                    color = QColor(255, 100, 100, alpha)
-                else:
-                    color = QColor(80, 160, 255, alpha)
-                
-                painter.setBrush(color)
-                painter.setPen(Qt.PenStyle.NoPen)
-                
-                painter.save()
-                painter.rotate(i * (360 / num_lines))
-                painter.drawEllipse(QPointF(0, spinner_radius), dot_radius, dot_radius)
-                painter.restore()
-                
+            pen = QPen(gradient, thickness)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            
+            painter.drawArc(QRectF(-spinner_radius, -spinner_radius, spinner_radius*2, spinner_radius*2), 0, 360 * 16)
+            
             painter.restore()
         elif self.app_state == "IDLE" or not getattr(self, 'is_voice_mode', False):
             # Draw pointer triangle

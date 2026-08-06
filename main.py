@@ -5,6 +5,9 @@ from PySide6.QtWidgets import QApplication
 from core.controller import AppController
 from utils.hotkeys import HotkeyManager
 from utils.logger import setup_logger
+from utils.config import ConfigManager
+from ui.settings import SettingsDialog
+from PySide6.QtWidgets import QDialog
 
 def main():
     load_dotenv()
@@ -16,6 +19,13 @@ def main():
     # Do not exit if we hide the last active window
     app.setQuitOnLastWindowClosed(False)
     
+    # Check for API keys
+    if not ConfigManager.are_keys_set():
+        dialog = SettingsDialog()
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            logger.info("User cancelled API key setup. Exiting.")
+            sys.exit(0)
+            
     controller = AppController()
     
     hotkey_mgr = HotkeyManager()

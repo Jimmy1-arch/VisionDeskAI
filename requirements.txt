@@ -8,3 +8,7 @@ google-genai>=0.3.0
 pyinstaller>=6.0.0
 qasync
 pyperclip>=1.8.2
+edge-tts
+pygame
+miniaudio
+numpy

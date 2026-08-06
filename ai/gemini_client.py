@@ -3,19 +3,20 @@ from PIL import Image
 from google import genai
 from ai.prompts import SYSTEM_PROMPT
 from ai.parser import parse_ai_response
+from utils.config import ConfigManager
 from utils.logger import setup_logger
 
 logger = setup_logger("GeminiClient")
 
 class GeminiClient:
     def __init__(self):
-        api_key = os.getenv("GEMINI_API_KEY")
+        api_key = ConfigManager.get_api_key("GEMINI_API_KEY")
         if not api_key:
-            logger.error("GEMINI_API_KEY not found in environment variables.")
+            logger.error("GEMINI_API_KEY not found in configuration.")
         self.client = genai.Client(api_key=api_key)
         self.model_name = "gemini-3.1-flash-lite"
 
-    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False) -> dict:
+    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None) -> dict:
         try:
             logger.info(f"Sending question to Gemini: '{question}'")
             # Resize image to 1024x1024 to speed up API response while maintaining accuracy
@@ -23,6 +24,9 @@ class GeminiClient:
             logger.info(f"Resized image for AI to {image.size}")
             
             prompt = f"{SYSTEM_PROMPT}\n\n"
+            
+            if active_app and not is_red_mode:
+                prompt += f"CRITICAL CONTEXT: The user is currently using the application: '{active_app}'. Please interpret the screenshot and answer their question specifically in the context of this software.\n\n"
             
             if is_red_mode:
                 prompt += "CRITICAL INSTRUCTION: You are in CAMERA MODE (Red Mode). The image provided is a photo taken from the user's physical webcam! Help them with whatever physical object they are showing you. If the user asks WHERE something is (e.g. 'Where is the spacebar?' or 'How do I turn this on?'), you MUST return `target_coordinates` in the format [ymin, xmin, ymax, xmax] scaled to 1000x1000 so we can draw a box over the object in the live camera feed! Set is_task_complete to true.\n\n"
