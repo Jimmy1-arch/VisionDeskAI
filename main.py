@@ -36,6 +36,7 @@ def main():
     hotkey_mgr.focus_hotkey_pressed.connect(controller.on_focus_hotkey)
     hotkey_mgr.mode_hotkey_pressed.connect(controller.on_mode_hotkey)
     hotkey_mgr.abort_hotkey_pressed.connect(controller.on_abort_hotkey)
+    hotkey_mgr.history_hotkey_pressed.connect(controller.on_history_hotkey)
     
     try:
         hotkey_mgr.start()

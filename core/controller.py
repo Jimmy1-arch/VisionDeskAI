@@ -5,6 +5,7 @@ from ui.assistant import AssistantWidget
 from ui.overlay import OverlayWidget
 from ui.bubble import SpeechBubble
 from ui.input_box import InputBox
+from ui.history_window import HistoryWindow
 from core.voice_listener import VoiceListener
 from core.tts_service import TTSService
 from animation.cursor_follow import CursorTracker
@@ -16,7 +17,11 @@ from core.state import AppState
 from core.mouse_listener import MouseClickListener
 from utils.logger import setup_logger
 from utils.window_manager import get_active_window_title
+from database.service import DatabaseService
+from database.models import InteractionType
 import pyperclip
+import time
+import uuid
 
 logger = setup_logger("Controller")
 
@@ -51,6 +56,11 @@ class AppController(QObject):
         self.target_pos = QPoint(0, 0)
         self.is_voice_mode = False
         self.is_red_mode = False
+        
+        # Initialize Database
+        self.db = DatabaseService()
+        self.db.initialize_db()
+        self.current_session_id = str(uuid.uuid4())
         
         # Multi-step task state
         self.current_task = None
@@ -204,6 +214,11 @@ class AppController(QObject):
             self.ai_worker.wait()
         self.reset_to_idle()
         
+    def on_history_hotkey(self):
+        logger.info("History hotkey pressed! Opening History Window.")
+        self.history_window = HistoryWindow(self.db)
+        self.history_window.show()
+        
     def on_voice_error(self, err: str):
         logger.error(f"Voice input error: {err}")
         self.reset_to_idle()
@@ -226,6 +241,10 @@ class AppController(QObject):
         self.current_task = question
         self.previous_instruction = None
         
+        self.current_query_start = time.time()
+        self.current_interaction_type = InteractionType.CAMERA if getattr(self, 'is_red_mode', False) else (InteractionType.VOICE if getattr(self, 'is_voice_mode', False) else InteractionType.TEXT)
+        self.current_image_path = None
+        
         # Capture screen or webcam
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
@@ -233,6 +252,16 @@ class AppController(QObject):
         else:
             image = capture_screen()
             active_app = get_active_window_title()
+            
+        if image:
+            try:
+                # save to data/images/
+                filename = f"img_{int(time.time())}.png"
+                filepath = os.path.join("data", "images", filename)
+                image.save(filepath)
+                self.current_image_path = filepath
+            except Exception as e:
+                logger.error(f"Failed to save image: {e}")
         
         # Run AI in background thread
         self.ai_worker = AIWorker(
@@ -251,6 +280,20 @@ class AppController(QObject):
     def on_ai_finished(self, result: dict):
         logger.info(f"AI response received: {result}")
         self.change_state(AppState.ANSWERING)
+        
+        response_time_ms = int((time.time() - getattr(self, 'current_query_start', time.time())) * 1000)
+        answer_text = result.get("answer", "I couldn't find an answer.").strip()
+        
+        # Save to database
+        if hasattr(self, 'current_task') and self.current_task:
+            self.db.save_interaction(
+                session_id=self.current_session_id,
+                interaction_type=getattr(self, 'current_interaction_type', InteractionType.TEXT),
+                query_text=self.current_task,
+                answer_text=answer_text,
+                image_path=getattr(self, 'current_image_path', None),
+                response_time_ms=response_time_ms
+            )
         
         screen_geom = QGuiApplication.primaryScreen().virtualGeometry()
         w = screen_geom.width()
@@ -350,12 +393,26 @@ class AppController(QObject):
         self.change_state(AppState.PROCESSING)
         
         # Capture new screen or webcam
+        self.current_query_start = time.time()
+        self.current_interaction_type = InteractionType.CAMERA if getattr(self, 'is_red_mode', False) else InteractionType.TEXT
+        self.current_image_path = None
+        
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
             active_app = None
         else:
             image = capture_screen()
             active_app = get_active_window_title()
+            
+        if image:
+            try:
+                # save to data/images/
+                filename = f"img_{int(time.time())}.png"
+                filepath = os.path.join("data", "images", filename)
+                image.save(filepath)
+                self.current_image_path = filepath
+            except Exception as e:
+                logger.error(f"Failed to save image: {e}")
         
         # We pass a placeholder question since the task context is passed separately
         self.ai_worker = AIWorker(

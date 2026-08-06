@@ -13,14 +13,16 @@ class HotkeyManager(QObject):
     focus_hotkey_pressed = Signal()
     mode_hotkey_pressed = Signal()
     abort_hotkey_pressed = Signal()
+    history_hotkey_pressed = Signal()
 
-    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+t', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape'):
+    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+t', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+shift+h'):
         super().__init__()
         self.text_hotkey = text_hotkey
         self.voice_blue_hotkey = voice_blue_hotkey
         self.focus_hotkey = focus_hotkey
         self.mode_hotkey = mode_hotkey
         self.abort_hotkey = abort_hotkey
+        self.history_hotkey = history_hotkey
 
     def start(self):
         try:
@@ -29,6 +31,7 @@ class HotkeyManager(QObject):
             keyboard.add_hotkey(self.focus_hotkey, self._on_focus_hotkey)
             keyboard.add_hotkey(self.mode_hotkey, self._on_mode_hotkey)
             keyboard.add_hotkey(self.abort_hotkey, self._on_abort_hotkey)
+            keyboard.add_hotkey(self.history_hotkey, self._on_history_hotkey)
             
             # PTT Support
             keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
@@ -41,6 +44,7 @@ class HotkeyManager(QObject):
             logger.info(f"Registered focus hotkey: {self.focus_hotkey}")
             logger.info(f"Registered mode toggle hotkey: {self.mode_hotkey}")
             logger.info(f"Registered abort hotkey: {self.abort_hotkey}")
+            logger.info(f"Registered history hotkey: {self.history_hotkey}")
         except ImportError as e:
             logger.error("Failed to register hotkey. Are you running as Administrator?")
             raise e
@@ -69,6 +73,10 @@ class HotkeyManager(QObject):
     def _on_abort_hotkey(self):
         logger.info(f"Abort hotkey {self.abort_hotkey} pressed!")
         self.abort_hotkey_pressed.emit()
+        
+    def _on_history_hotkey(self):
+        logger.info(f"History hotkey {self.history_hotkey} pressed!")
+        self.history_hotkey_pressed.emit()
 
     def stop(self):
         try:

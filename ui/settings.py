@@ -35,15 +35,27 @@ class SettingsDialog(QDialog):
         
         # Buttons
         btn_layout = QHBoxLayout()
+        self.history_btn = QPushButton("View History")
+        self.history_btn.clicked.connect(self.show_history)
+        
         self.save_btn = QPushButton("Save & Continue")
         self.save_btn.clicked.connect(self.save_keys)
         self.cancel_btn = QPushButton("Quit")
         self.cancel_btn.clicked.connect(self.reject)
         
+        btn_layout.addWidget(self.history_btn)
         btn_layout.addStretch()
         btn_layout.addWidget(self.cancel_btn)
         btn_layout.addWidget(self.save_btn)
         layout.addLayout(btn_layout)
+        
+    def show_history(self):
+        from ui.history_window import HistoryWindow
+        from database.service import DatabaseService
+        self.db = DatabaseService()
+        self.db.initialize_db()
+        self.hw = HistoryWindow(self.db)
+        self.hw.show()
         
     def save_keys(self):
         gemini_key = self.gemini_input.text().strip()

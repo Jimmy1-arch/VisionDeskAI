@@ -37,6 +37,8 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 - 💻 **Desktop UI Integration**: A sleek, unobtrusive, transparent UI built on PySide6 that can float on your screen.
 - 🗣️ **Asynchronous Voice Output**: Uses Microsoft Edge TTS to speak the AI's instructions to you in real-time.
 - ⌨️ **Global Hotkeys**: Control the assistant seamlessly via system-wide keyboard hooks, no matter what app you are currently using.
+- 🗄️ **Local Database Persistence**: Seamlessly logs all your interactions (text, voice, and camera) to a local MySQL/MariaDB database (via XAMPP) using SQLAlchemy, with full session tracking.
+- 📜 **History Browser UI**: Easily revisit past sessions day-by-day, view AI response times, and pop out full-resolution camera captures directly from the interface.
 
 ---
 
@@ -51,9 +53,11 @@ graph TD
         Widget[Floating Assistant Widget]
         Bubble[Speech Bubble Widget]
         Cam[Camera Preview Widget]
+        Hist[History Browser UI]
         UI --- Widget
         UI --- Bubble
         UI --- Cam
+        UI --- Hist
     end
 
     subgraph Hardware Layer
@@ -71,6 +75,8 @@ graph TD
         VoiceThread[VoiceListener QThread]
         AIThread[AIWorker QThread]
         MouseThread[MouseClickListener QThread]
+        DB[DatabaseService SQLAlchemy]
+        Storage[Local Image Persistence]
     end
 
     subgraph Cloud AI APIs
@@ -93,6 +99,10 @@ graph TD
     UI -->|Text| EdgeTTS
     UI -->|Wait for Click| MouseThread
     Pynput -.-> MouseThread
+    
+    UI -->|Log Interaction| DB
+    UI -->|Save Image| Storage
+    DB -.->|Read/Write| Storage
     
     style Frontend fill:#1e1e1e,stroke:#333,stroke-width:2px,color:#fff
     style Hardware Layer fill:#2a2a2a,stroke:#444,stroke-width:2px,color:#fff
@@ -168,6 +178,7 @@ VisionDeskAI contains two distinct visual reasoning engines that you can toggle 
 - **Python 3.10** or higher
 - **Git**
 - A working microphone
+- **XAMPP** or a local **MySQL/MariaDB** server (running on `127.0.0.1:3306`)
 
 ### 2. Clone & Install
 ```bash
@@ -216,6 +227,7 @@ Once the app is running in the background, use these global hotkeys from anywher
 | `Ctrl + T` | **Voice Push-To-Talk** | Hold this down, speak your question out loud, and release to send it. |
 | `Ctrl + Shift + Space` | **Focus Mode** | Brings the assistant into focus or minimizes it. |
 | `Ctrl + Shift + C` | **Toggle Mode** | Switches the AI's interaction mode. |
+| `Ctrl + Shift + H` | **View History** | Opens the interaction history browser window to view past sessions. |
 | `Ctrl + Escape` | **Abort Task** | Instantly stops the current AI process or speech. |
 
 ---
@@ -225,7 +237,8 @@ Once the app is running in the background, use these global hotkeys from anywher
 If you wish to fork or modify the code, here is a quick breakdown of the module domains:
 
 - `core/`: The nervous system. Contains the `AppController` which manages state transitions, handles asynchronous QThread workers, and interfaces with hardware inputs.
-- `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`).
+- `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`, `HistoryWindow`).
+- `database/`: Contains the SQLAlchemy ORM definitions (`models.py`) and repository logic (`service.py`) for MySQL connections and data persistence.
 - `ai/`: Handles external LLM communications, complex multi-step prompting, and safely parsing JSON responses.
 - `capture/`: Interfaces with the OS to capture high-speed screenshots using the `mss` library.
 - `animation/`: Provides smooth UI kinematics. Contains tracking and math for linear interpolation (Lerp).
