@@ -7,6 +7,7 @@ from utils.hotkeys import HotkeyManager
 from utils.logger import setup_logger
 from utils.config import ConfigManager
 from ui.settings import SettingsDialog
+from ui.main_window import MainWindow
 from PySide6.QtWidgets import QDialog
 
 def main():
@@ -27,6 +28,9 @@ def main():
             sys.exit(0)
             
     controller = AppController()
+    
+    main_window = MainWindow(controller)
+    main_window.show()
     
     hotkey_mgr = HotkeyManager()
     hotkey_mgr.text_hotkey_pressed.connect(controller.on_text_hotkey)

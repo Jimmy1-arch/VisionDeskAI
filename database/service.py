@@ -83,3 +83,43 @@ class DatabaseService:
         except Exception as e:
             logger.error(f"Failed to get interactions: {e}")
             return []
+
+    def get_statistics(self):
+        if not self.Session:
+            return {"total": 0, "text": 0, "camera": 0}
+        try:
+            with self.Session() as session:
+                total = session.query(Interaction).count()
+                text_count = session.query(Interaction).filter(Interaction.interaction_type == InteractionType.TEXT).count()
+                camera_count = session.query(Interaction).filter(Interaction.interaction_type == InteractionType.CAMERA).count()
+                
+                return {
+                    "total": total,
+                    "text": text_count,
+                    "camera": camera_count
+                }
+        except Exception as e:
+            logger.error(f"Failed to get statistics: {e}")
+            return {"total": 0, "text": 0, "camera": 0}
+
+    def get_all_interactions(self, limit: int = 100):
+        if not self.Session:
+            return []
+        try:
+            with self.Session() as session:
+                interactions = session.query(Interaction).order_by(desc(Interaction.timestamp)).limit(limit).all()
+                return [i.to_dict() for i in interactions]
+        except Exception as e:
+            logger.error(f"Failed to get all interactions: {e}")
+            return []
+
+    def get_average_response_time(self):
+        if not self.Session:
+            return 0
+        try:
+            with self.Session() as session:
+                avg_time = session.query(func.avg(Interaction.response_time_ms)).scalar()
+                return int(avg_time) if avg_time else 0
+        except Exception as e:
+            logger.error(f"Failed to get average response time: {e}")
+            return 0
