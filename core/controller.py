@@ -1,3 +1,9 @@
+"""
+core/controller.py
+
+This module contains the central AppController class which manages the state, 
+handles UI interactions, captures the screen, and communicates with the AI backend.
+"""
 import os
 from PySide6.QtCore import QObject, QTimer, QPoint, QRect, QThread, Signal
 from PySide6.QtGui import QGuiApplication, QCursor
@@ -26,6 +32,10 @@ import uuid
 logger = setup_logger("Controller")
 
 class AIWorker(QThread):
+    """
+    A background thread to offload API calls to Gemini. 
+    This prevents the main UI thread from freezing while waiting for the AI response.
+    """
     finished = Signal(dict)
     
     def __init__(self, client, image, question, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
@@ -50,6 +60,13 @@ class AIWorker(QThread):
         self.finished.emit(result)
 
 class AppController(QObject):
+    """
+    The main controller orchestrating the VisionDesk AI state machine.
+    It links the floating UI widgets (Assistant, Bubble, InputBox) with the
+    background logic (TTS, Voice Listening, AI API calls, Screen Capture).
+    """
+    show_history_requested = Signal()
+
     def __init__(self):
         super().__init__()
         
@@ -115,6 +132,10 @@ class AppController(QObject):
         self.on_question_submitted("I am a beginner. Teach me how to use Clicky by opening Notepad as a dummy task.")
         
     def change_state(self, state: AppState):
+        """
+        Updates the global application state (e.g. IDLE, LISTENING, PROCESSING)
+        and synchronizes the visual representation of the assistant.
+        """
         self.state = state
         if hasattr(self.assistant, 'set_state'):
             self.assistant.set_state(state.name, getattr(self, 'is_voice_mode', False))
@@ -234,6 +255,10 @@ class AppController(QObject):
         self.assistant.move(new_pos)
         
     def on_question_submitted(self, question: str):
+        """
+        Triggered when a user submits a query (either via text input or voice recording).
+        Captures the screen, saves the image, and spawns the AIWorker thread to fetch a response.
+        """
         logger.info(f"Question submitted: {question}")
         self.change_state(AppState.PROCESSING)
         
@@ -278,6 +303,11 @@ class AppController(QObject):
         self.ai_worker.start()
         
     def on_ai_finished(self, result: dict):
+        """
+        Callback for when the AIWorker thread finishes.
+        Updates the UI (SpeechBubble) with the answer, triggers TTS, and 
+        records the interaction in the local database.
+        """
         logger.info(f"AI response received: {result}")
         self.change_state(AppState.ANSWERING)
         

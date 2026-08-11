@@ -1,3 +1,9 @@
+"""
+core/tts_service.py
+
+Manages Text-To-Speech (TTS) playback using pyttsx3 in a background thread so the UI remains responsive.
+"""
+
 import asyncio
 import io
 import threading

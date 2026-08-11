@@ -1,3 +1,9 @@
+"""
+core/state.py
+
+Defines the AppState Enum representing the various states (IDLE, LISTENING, PROCESSING, ANSWERING, WAITING_USER_ACTION).
+"""
+
 from enum import Enum, auto
 
 class AppState(Enum):

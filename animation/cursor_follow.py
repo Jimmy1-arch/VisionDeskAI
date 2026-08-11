@@ -1,3 +1,9 @@
+"""
+animation/cursor_follow.py
+
+Tracks the global mouse cursor position at high frame rates to allow the assistant to follow it.
+"""
+
 from PySide6.QtCore import QObject, QTimer, Signal, QPoint
 from PySide6.QtGui import QCursor
 

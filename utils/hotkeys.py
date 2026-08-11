@@ -1,3 +1,9 @@
+"""
+utils/hotkeys.py
+
+Registers system-wide global hotkeys (like Ctrl+Shift+Space) using the pynput library.
+"""
+
 import time
 import keyboard
 from PySide6.QtCore import QObject, Signal, QThread

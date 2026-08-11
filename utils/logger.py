@@ -1,3 +1,9 @@
+"""
+utils/logger.py
+
+Provides a standardized, thread-safe logging mechanism for all components in the app.
+"""
+
 import logging
 import sys
 

@@ -1,3 +1,9 @@
+"""
+ui/bubble.py
+
+A floating, styled speech bubble widget that displays the text response from the AI.
+"""
+
 from PySide6.QtWidgets import QWidget, QLabel, QHBoxLayout, QVBoxLayout
 from PySide6.QtCore import Qt, QObject, Signal, QPointF
 from PySide6.QtGui import QFont, QPainter, QColor, QRadialGradient, QPolygonF

@@ -1,3 +1,9 @@
+"""
+ui/settings.py
+
+A configuration dialog for entering API keys (Gemini, AssemblyAI) and saving them securely.
+"""
+
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QLabel, QLineEdit, 
                                QPushButton, QHBoxLayout, QMessageBox, QApplication)
 from PySide6.QtCore import Qt

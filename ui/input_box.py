@@ -1,3 +1,9 @@
+"""
+ui/input_box.py
+
+A floating text input widget allowing users to type queries instead of speaking them.
+"""
+
 from PySide6.QtWidgets import QWidget, QLineEdit, QVBoxLayout
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont

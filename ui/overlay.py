@@ -1,3 +1,9 @@
+"""
+ui/overlay.py
+
+An invisible, full-screen widget used to draw highlights and bounding boxes over other applications.
+"""
+
 from PySide6.QtWidgets import QWidget
 from PySide6.QtCore import Qt, QRect
 from PySide6.QtGui import QPainter, QColor, QPen

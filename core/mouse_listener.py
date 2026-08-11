@@ -1,3 +1,9 @@
+"""
+core/mouse_listener.py
+
+Listens for global mouse clicks to determine when a user has completed a step in a multi-step task.
+"""
+
 import pynput
 from PySide6.QtCore import Signal, QThread
 

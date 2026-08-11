@@ -1,3 +1,9 @@
+"""
+core/voice_listener.py
+
+Records audio from the microphone and sends it to AssemblyAI for high-accuracy speech-to-text transcription.
+"""
+
 import os
 import wave
 import io

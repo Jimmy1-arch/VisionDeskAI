@@ -1,3 +1,9 @@
+"""
+utils/config.py
+
+Utility for securely storing and retrieving configuration data (like API keys) using keyring.
+"""
+
 import os
 from PySide6.QtCore import QSettings
 

@@ -1,3 +1,9 @@
+"""
+database/models.py
+
+Defines the data models (e.g. InteractionType) used when saving history to the database.
+"""
+
 from sqlalchemy import Column, Integer, String, DateTime, Text, Enum
 from sqlalchemy.orm import declarative_base
 from datetime import datetime

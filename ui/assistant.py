@@ -1,3 +1,9 @@
+"""
+ui/assistant.py
+
+The main floating Assistant widget that renders the Clicky character using PySide6 drawing primitives.
+"""
+
 import math
 from PySide6.QtWidgets import QWidget
 from PySide6.QtCore import Qt, QTimer

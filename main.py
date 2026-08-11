@@ -1,37 +1,54 @@
+"""
+main.py
+
+Entry point for the VisionDesk AI application (Clicky).
+This module initializes the PySide6 application, checks for necessary API keys,
+starts the main controller, and sets up global hotkeys for user interaction.
+"""
+
 import sys
 import os
 from dotenv import load_dotenv
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 from core.controller import AppController
 from utils.hotkeys import HotkeyManager
 from utils.logger import setup_logger
 from utils.config import ConfigManager
 from ui.settings import SettingsDialog
-from ui.main_window import MainWindow
-from PySide6.QtWidgets import QDialog
 
 def main():
+    """
+    Main execution function.
+    Initializes environment variables, logging, the Qt application loop, 
+    and binds global hotkeys to the controller's actions.
+    """
+    # Load environment variables from a .env file if present
     load_dotenv()
+    
+    # Set up the application logger
     logger = setup_logger("Main")
     logger.info("Starting VisionDesk AI...")
     
+    # Initialize the PySide6 Qt Application
     app = QApplication(sys.argv)
     
-    # Do not exit if we hide the last active window
+    # Prevent the application from closing when the last window is hidden.
+    # This is crucial because Clicky operates largely as a background overlay.
     app.setQuitOnLastWindowClosed(False)
     
-    # Check for API keys
+    # Verify that the required API keys (Gemini, AssemblyAI) are configured.
+    # If not, prompt the user with the SettingsDialog.
     if not ConfigManager.are_keys_set():
         dialog = SettingsDialog()
         if dialog.exec() != QDialog.DialogCode.Accepted:
             logger.info("User cancelled API key setup. Exiting.")
             sys.exit(0)
             
+    # Instantiate the main application controller which manages state and UI components
     controller = AppController()
     
-    main_window = MainWindow(controller)
-    main_window.show()
-    
+    # Initialize the global hotkey manager and connect specific key combinations
+    # to their respective handler methods in the AppController.
     hotkey_mgr = HotkeyManager()
     hotkey_mgr.text_hotkey_pressed.connect(controller.on_text_hotkey)
     hotkey_mgr.voice_blue_hotkey_down.connect(controller.on_voice_blue_down)
@@ -42,15 +59,18 @@ def main():
     hotkey_mgr.abort_hotkey_pressed.connect(controller.on_abort_hotkey)
     hotkey_mgr.history_hotkey_pressed.connect(controller.on_history_hotkey)
     
+    # Start listening for global hotkeys in a separate thread
     try:
         hotkey_mgr.start()
     except Exception as e:
         logger.error(f"Failed to start hotkey manager: {e}")
         sys.exit(1)
         
+    # Start the Qt event loop
     try:
         sys.exit(app.exec())
     finally:
+        # Ensure the hotkey manager stops cleanly when the app exits
         hotkey_mgr.stop()
 
 if __name__ == "__main__":

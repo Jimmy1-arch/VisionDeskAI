@@ -1,3 +1,9 @@
+"""
+ai/parser.py
+
+Parses the JSON response from the Gemini API and extracts actions, targets, and explanations.
+"""
+
 import json
 from utils.logger import setup_logger
 

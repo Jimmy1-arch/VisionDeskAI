@@ -1,3 +1,9 @@
+"""
+capture/screenshot.py
+
+Uses mss or PIL to capture high-quality screenshots of the user's current desktop.
+"""
+
 import mss
 from PIL import Image
 from utils.logger import setup_logger

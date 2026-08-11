@@ -1,3 +1,9 @@
+"""
+ai/gemini_client.py
+
+Client wrapper for communicating with the Google Gemini API.
+Handles resizing images, constructing multi-modal prompts, and sending requests.
+"""
 import os
 from PIL import Image
 from google import genai
@@ -9,6 +15,9 @@ from utils.logger import setup_logger
 logger = setup_logger("GeminiClient")
 
 class GeminiClient:
+    """
+    Manages API interactions with Google Gemini.
+    """
     def __init__(self):
         api_key = ConfigManager.get_api_key("GEMINI_API_KEY")
         if not api_key:
@@ -17,6 +26,11 @@ class GeminiClient:
         self.model_name = "gemini-3.1-flash-lite"
 
     def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None) -> dict:
+        """
+        Takes a screenshot (or webcam frame) and a user question, constructs a specialized
+        prompt depending on the current mode and history, and fetches a response.
+        Returns a dictionary containing the parsed JSON response.
+        """
         try:
             logger.info(f"Sending question to Gemini: '{question}'")
             # Resize image to 1024x1024 to speed up API response while maintaining accuracy

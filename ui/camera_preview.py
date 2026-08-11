@@ -1,3 +1,9 @@
+"""
+ui/camera_preview.py
+
+A frameless window widget that displays a live webcam feed for the Red Mode feature.
+"""
+
 import cv2
 from PIL import Image
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QGraphicsDropShadowEffect

@@ -1,3 +1,9 @@
+"""
+database/service.py
+
+A TinyDB wrapper that stores interaction history (questions, answers, timestamps) locally.
+"""
+
 import os
 from sqlalchemy import create_engine, text, func, desc
 from sqlalchemy.orm import sessionmaker

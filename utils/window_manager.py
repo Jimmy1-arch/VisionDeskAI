@@ -1,3 +1,9 @@
+"""
+utils/window_manager.py
+
+Uses Windows APIs (ctypes/win32gui) to detect the title of the currently active application.
+"""
+
 import ctypes
 
 def get_active_window_title() -> str:
