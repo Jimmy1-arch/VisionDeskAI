@@ -35,9 +35,11 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 - 🎙️ **Real-time Voice Processing**: Uses AssemblyAI for high-accuracy speech-to-text with continuous chunk-based processing via `pyaudio`.
 - 👁️ **Computer Vision Integration**: Captures high-speed desktop screenshots and uses Google Gemini to locate buttons, menus, and text on your screen.
 - 💻 **Desktop UI Integration**: A sleek, unobtrusive, transparent UI built on PySide6 that can float on your screen.
-- 🗣️ **Asynchronous Voice Output**: Uses Microsoft Edge TTS to speak the AI's instructions to you in real-time.
+- 🗣️ **Asynchronous Voice Output**: Uses Microsoft Edge TTS to stream the AI's instructions to you in real-time for zero-perceived latency.
+- ⚡ **Zero-Latency Capture**: Pre-fetches screenshots the millisecond you stop speaking for lightning-fast AI vision.
+- 🖥️ **Multi-Monitor Support**: Automatically detects which monitor your mouse is on and seamlessly scales AI coordinates to that specific screen.
 - ⌨️ **Global Hotkeys**: Control the assistant seamlessly via system-wide keyboard hooks, no matter what app you are currently using.
-- 🗄️ **Local Database Persistence**: Seamlessly logs all your interactions (text, voice, and camera) to a local MySQL/MariaDB database (via XAMPP) using SQLAlchemy, with full session tracking.
+- 🗄️ **Local Database Persistence**: Seamlessly logs all your interactions (text, voice, and camera) to a local SQLite database using SQLAlchemy, with full session tracking (no external database server needed!).
 - 📜 **History Browser UI**: Easily revisit past sessions day-by-day, view AI response times, and pop out full-resolution camera captures directly from the interface.
 
 ---
@@ -128,11 +130,11 @@ sequenceDiagram
     participant Gemini as Google Gemini
     participant TTS as TTSService
 
-    User->>Hotkey: Holds Ctrl+T
+    User->>Hotkey: Holds Ctrl+Q
     Hotkey->>UI: Emit on_voice_down
     UI->>Voice: Start Recording Microphone
     User->>Voice: "How do I change my wallpaper?"
-    User->>Hotkey: Releases Ctrl+T
+    User->>Hotkey: Releases Ctrl+Q
     Hotkey->>UI: Emit on_voice_up
     UI->>Voice: Stop Recording
     Voice->>AAI: Send Audio File Bytes
@@ -170,6 +172,14 @@ VisionDeskAI contains two distinct visual reasoning engines that you can toggle 
 * **Input Source**: Connected Webcam / Camera (`cv2` OpenCV capture).
 * **Behavior**: The AI switches its eyes to your physical webcam. A camera preview window opens on your screen. The AI can now see objects in the real world (e.g., holding up a physical mouse or a piece of hardware) and draw bounding boxes on the live camera feed to guide your physical actions!
 
+**🟢 Local Mode (100% Offline)**
+* **Dependencies**: Requires [Ollama](https://ollama.com/) running locally with the `qwen2.5vl:3b` model.
+* **Behavior**: Toggle this mode with `Ctrl + Shift + L`. When active, VisionDeskAI runs completely offline without sending any data to Gemini or AssemblyAI. It uses `faster-whisper` for local voice transcription, `qwen2.5vl:3b` for vision/text reasoning, and `pyttsx3` for local text-to-speech. Perfect for privacy-sensitive tasks!
+* **Setup**: 
+  1. Install Ollama.
+  2. Run `ollama pull qwen2.5vl:3b`.
+  3. Ensure `OLLAMA_HOST` and `OLLAMA_MODEL` are set in your `.env`.
+
 ---
 
 ## 🚀 Installation & Setup
@@ -178,7 +188,6 @@ VisionDeskAI contains two distinct visual reasoning engines that you can toggle 
 - **Python 3.10** or higher
 - **Git**
 - A working microphone
-- **XAMPP** or a local **MySQL/MariaDB** server (running on `127.0.0.1:3306`)
 
 ### 2. Clone & Install
 ```bash
@@ -224,9 +233,10 @@ Once the app is running in the background, use these global hotkeys from anywher
 | Hotkey | Action | Description |
 |--------|--------|-------------|
 | `Ctrl + Space` | **Text Query** | Opens the input box to type a question manually. |
-| `Ctrl + T` | **Voice Push-To-Talk** | Hold this down, speak your question out loud, and release to send it. |
+| `Ctrl + Q` | **Voice Push-To-Talk** | Hold this down, speak your question out loud, and release to send it. |
 | `Ctrl + Shift + Space` | **Focus Mode** | Brings the assistant into focus or minimizes it. |
-| `Ctrl + Shift + C` | **Toggle Mode** | Switches the AI's interaction mode. |
+| `Ctrl + Shift + C` | **Toggle Red Mode** | Switches to webcam interaction mode. |
+| `Ctrl + Shift + L` | **Toggle Local Mode** | Switches to 100% offline local model execution via Ollama. |
 | `Ctrl + Shift + H` | **View History** | Opens the interaction history browser window to view past sessions. |
 | `Ctrl + Escape` | **Abort Task** | Instantly stops the current AI process or speech. |
 
@@ -238,7 +248,7 @@ If you wish to fork or modify the code, here is a quick breakdown of the module 
 
 - `core/`: The nervous system. Contains the `AppController` which manages state transitions, handles asynchronous QThread workers, and interfaces with hardware inputs.
 - `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`, `HistoryWindow`).
-- `database/`: Contains the SQLAlchemy ORM definitions (`models.py`) and repository logic (`service.py`) for MySQL connections and data persistence.
+- `database/`: Contains the SQLAlchemy ORM definitions (`models.py`) and repository logic (`service.py`) for local SQLite data persistence.
 - `ai/`: Handles external LLM communications, complex multi-step prompting, and safely parsing JSON responses.
 - `capture/`: Interfaces with the OS to capture high-speed screenshots using the `mss` library.
 - `animation/`: Provides smooth UI kinematics. Contains tracking and math for linear interpolation (Lerp).
@@ -254,8 +264,8 @@ Feel free to check out the [issues page](https://github.com/Jimmy1-arch/VisionDe
 
 **Future Roadmap Ideas:**
 - Local LLM Support (e.g. Ollama or LLaVA)
-- Multi-Monitor Coordinate Support
 - Screen element caching to reduce API load
+- Wake-word detection (VAD) for completely hands-free interaction
 
 ## 📜 License
 

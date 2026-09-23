@@ -13,8 +13,18 @@ import pygame
 import edge_tts
 import miniaudio
 import numpy as np
+import aiohttp
+import ssl
 from PySide6.QtCore import QObject, Signal
 from utils.logger import setup_logger
+
+# Monkey-patch aiohttp to globally disable SSL verification for edge-tts
+# This fixes "CERTIFICATE_VERIFY_FAILED" caused by self-signed certs (e.g., Zscaler/Firewalls)
+_orig_init = aiohttp.TCPConnector.__init__
+def _patched_init(self, *args, **kwargs):
+    kwargs['ssl'] = False
+    _orig_init(self, *args, **kwargs)
+aiohttp.TCPConnector.__init__ = _patched_init
 
 logger = setup_logger("TTSService")
 
@@ -185,6 +195,100 @@ class TTSService(QObject):
                     first_sentence = False
                 
             # Wait for the final sentence to finish playing
+            while pygame.mixer.music.get_busy() and self._is_active:
+                await asyncio.sleep(0.05)
+                
+            producer_task.cancel()
+            
+        except asyncio.CancelledError:
+            logger.info("TTS Task cancelled due to barge-in.")
+        except Exception as e:
+            logger.error(f"TTS Error: {e}")
+        finally:
+            self._is_active = False
+
+    def speak_stream_start(self, voice: str = "en-US-AvaMultilingualNeural", is_local: bool = False):
+        self.stop()
+        self._is_active = True
+        self._sentence_queue = asyncio.Queue()
+        self._current_task = asyncio.run_coroutine_threadsafe(self._speak_stream_coro(voice), self._loop)
+
+    def speak_stream_append(self, sentence: str):
+        if self._is_active and sentence.strip():
+            import re
+            if re.search(r'[\u0D00-\u0D7F]', sentence):
+                pass
+            asyncio.run_coroutine_threadsafe(self._sentence_queue.put(sentence.strip()), self._loop)
+            
+    def speak_stream_end(self):
+        if self._is_active:
+            asyncio.run_coroutine_threadsafe(self._sentence_queue.put(None), self._loop)
+
+    async def _speak_stream_coro(self, voice: str):
+        try:
+            first_sentence = True
+            threading.Thread(target=self._simulate_volume, daemon=True).start()
+            audio_queue = asyncio.Queue()
+            
+            async def producer():
+                while self._is_active:
+                    sentence = await self._sentence_queue.get()
+                    if sentence is None:
+                        await audio_queue.put(None)
+                        break
+                        
+                    communicate = edge_tts.Communicate(sentence, voice, rate="+15%")
+                    audio_data = b""
+                    try:
+                        async for chunk in communicate.stream():
+                            if not self._is_active:
+                                break
+                            if chunk["type"] == "audio":
+                                audio_data += chunk["data"]
+                    except Exception as e:
+                        logger.error(f"TTS Stream Error: {e}")
+                        
+                    if audio_data:
+                        await audio_queue.put(audio_data)
+                        
+            producer_task = asyncio.create_task(producer())
+            
+            while self._is_active:
+                audio_data = await audio_queue.get()
+                if audio_data is None:
+                    break
+                    
+                while pygame.mixer.music.get_busy() and self._is_active:
+                    await asyncio.sleep(0.01)
+                    
+                if not self._is_active:
+                    break
+
+                try:
+                    decoded = miniaudio.decode(audio_data)
+                    samples = np.array(decoded.samples, dtype=np.int16)
+                    chunk_size = int(decoded.sample_rate * 0.05) * decoded.nchannels
+                    sentence_rms = []
+                    if chunk_size > 0:
+                        for i in range(0, len(samples), chunk_size):
+                            chunk = samples[i:i+chunk_size]
+                            if len(chunk) > 0:
+                                rms = np.sqrt(np.mean(chunk.astype(np.float32)**2))
+                                norm_rms = min(1.0, (rms / 32768.0) * 3.0)
+                                sentence_rms.append(norm_rms)
+                    self._rms_values = sentence_rms
+                except Exception as e:
+                    logger.error(f"Failed to calculate audio RMS: {e}")
+                    self._rms_values = []
+
+                audio_io = io.BytesIO(audio_data)
+                pygame.mixer.music.load(audio_io)
+                pygame.mixer.music.play()
+                
+                if first_sentence:
+                    self.started.emit()
+                    first_sentence = False
+                
             while pygame.mixer.music.get_busy() and self._is_active:
                 await asyncio.sleep(0.05)
                 

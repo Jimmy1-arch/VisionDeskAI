@@ -15,33 +15,54 @@ from datetime import datetime
 logger = setup_logger("DatabaseService")
 
 class DatabaseService:
-    def __init__(self, db_url="mysql+pymysql://root@127.0.0.1:3306/visiondeskai"):
-        self.db_url = db_url
+    def __init__(self, db_url=None):
+        if db_url is None:
+            data_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+            os.makedirs(data_dir, exist_ok=True)
+            db_path = os.path.join(data_dir, "interactions.db").replace('\\', '/')
+            self.db_url = f"sqlite:///{db_path}"
+        else:
+            self.db_url = db_url
         self.engine = None
         self.Session = None
 
     def initialize_db(self):
-        try:
-            # First connect without database to create it if it doesn't exist
-            base_url = self.db_url.rsplit('/', 1)[0]
-            temp_engine = create_engine(base_url)
-            with temp_engine.connect() as conn:
-                conn.execute(text("CREATE DATABASE IF NOT EXISTS visiondeskai"))
-                conn.commit()
-        except Exception as e:
-            logger.error(f"Could not create database: {e}")
-            
+        if self.db_url.startswith("mysql"):
+            try:
+                # First connect without database to create it if it doesn't exist
+                base_url = self.db_url.rsplit('/', 1)[0]
+                temp_engine = create_engine(base_url)
+                with temp_engine.connect() as conn:
+                    conn.execute(text("CREATE DATABASE IF NOT EXISTS visiondeskai"))
+                    conn.commit()
+            except Exception as e:
+                logger.error(f"Could not create database: {e}")
+                
         try:
             self.engine = create_engine(self.db_url)
             Base.metadata.create_all(self.engine)
             self.Session = sessionmaker(bind=self.engine)
+            
+            # Safe Migration for new columns
+            with self.engine.connect() as conn:
+                try:
+                    conn.execute(text("ALTER TABLE interactions ADD COLUMN mode VARCHAR(50) DEFAULT 'cloud'"))
+                    conn.commit()
+                except Exception:
+                    pass
+                try:
+                    conn.execute(text("ALTER TABLE interactions ADD COLUMN model_name VARCHAR(100) DEFAULT 'gemini'"))
+                    conn.commit()
+                except Exception:
+                    pass
+                    
             logger.info("Database initialized successfully.")
         except Exception as e:
             logger.error(f"Failed to initialize database: {e}")
             self.engine = None
             self.Session = None
 
-    def save_interaction(self, session_id: str, interaction_type: InteractionType, query_text: str, answer_text: str, image_path: str = None, response_time_ms: int = None):
+    def save_interaction(self, session_id: str, interaction_type: InteractionType, query_text: str, answer_text: str, image_path: str = None, response_time_ms: int = None, mode: str = "cloud", model_name: str = "gemini"):
         if not self.Session:
             logger.warning("Database not initialized, skipping save_interaction")
             return
@@ -54,7 +75,9 @@ class DatabaseService:
                     query_text=query_text,
                     answer_text=answer_text,
                     image_path=image_path,
-                    response_time_ms=response_time_ms
+                    response_time_ms=response_time_ms,
+                    mode=mode,
+                    model_name=model_name
                 )
                 session.add(interaction)
                 session.commit()

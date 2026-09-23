@@ -19,7 +19,9 @@ from animation.transitions import lerp_point
 from capture.screenshot import capture_screen
 from ui.camera_preview import CameraPreviewWidget
 from ai.gemini_client import GeminiClient
+from ai.local_worker import LocalAIWorker, LocalAIClient
 from core.state import AppState
+from core.mode import AppMode
 from core.mouse_listener import MouseClickListener
 from utils.logger import setup_logger
 from utils.window_manager import get_active_window_title
@@ -37,25 +39,41 @@ class AIWorker(QThread):
     This prevents the main UI thread from freezing while waiting for the AI response.
     """
     finished = Signal(dict)
+    text_stream = Signal(str)
     
-    def __init__(self, client, image, question, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
+    def __init__(self, client, image, question, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
         self.question = question
+        self.image_path = image_path
+        self.audio_bytes = audio_bytes
         self.current_task = current_task
         self.previous_instruction = previous_instruction
         self.is_red_mode = is_detailed_mode
         self.active_app = active_app
         
     def run(self):
+        if self.image and self.image_path:
+            import threading
+            img_copy = self.image.copy()
+            def save_img():
+                try:
+                    os.makedirs(os.path.dirname(self.image_path), exist_ok=True)
+                    img_copy.save(self.image_path)
+                except Exception as e:
+                    logger.error(f"Failed to save image in background: {e}")
+            threading.Thread(target=save_img, daemon=True).start()
+                
         result = self.client.ask_screen_question(
             self.image, 
             self.question, 
             self.current_task, 
             self.previous_instruction,
             self.is_red_mode,
-            self.active_app
+            self.active_app,
+            audio_bytes=self.audio_bytes,
+            stream_callback=self.text_stream.emit
         )
         self.finished.emit(result)
 
@@ -73,6 +91,7 @@ class AppController(QObject):
         self.target_pos = QPoint(0, 0)
         self.is_voice_mode = False
         self.is_red_mode = False
+        self.app_mode = AppMode.CLOUD
         
         # Initialize Database
         self.db = DatabaseService()
@@ -112,6 +131,7 @@ class AppController(QObject):
         
         # AI Client
         self.ai_client = GeminiClient()
+        self.local_ai_client = LocalAIClient()
         
         # TTS Service
         self.tts = TTSService()
@@ -139,6 +159,8 @@ class AppController(QObject):
         self.state = state
         if hasattr(self.assistant, 'set_state'):
             self.assistant.set_state(state.name, getattr(self, 'is_voice_mode', False))
+        if hasattr(self.assistant, 'set_mode'):
+            self.assistant.set_mode(self.app_mode == AppMode.LOCAL)
 
     def on_text_hotkey(self):
         if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION, AppState.PROCESSING):
@@ -188,8 +210,9 @@ class AppController(QObject):
         self.change_state(AppState.LISTENING)
         
         # Start voice recording
-        self.voice_listener = VoiceListener(parent=self)
+        self.voice_listener = VoiceListener(parent=self, is_local_mode=(self.app_mode == AppMode.LOCAL))
         self.voice_listener.finished.connect(self.on_question_submitted)
+        self.voice_listener.audio_finished.connect(self.on_audio_submitted)
         self.voice_listener.error.connect(self.on_voice_error)
         self.voice_listener.volume_changed.connect(self.assistant.set_audio_level)
         self.voice_listener.start()
@@ -197,6 +220,16 @@ class AppController(QObject):
     def on_voice_blue_up(self):
         logger.info(f"Voice hotkey UP. Stopping VoiceListener (PTT).")
         if self.state == AppState.LISTENING and hasattr(self, 'voice_listener'):
+            # Pre-fetch screenshot here for lower latency
+            if not getattr(self, 'is_red_mode', False):
+                self.prefetched_image, self.prefetched_monitor = capture_screen()
+                from utils.window_manager import get_active_window_title
+                self.prefetched_app = get_active_window_title()
+            else:
+                self.prefetched_image = None
+                self.prefetched_monitor = None
+                self.prefetched_app = None
+                
             self.voice_listener.stop_recording()
             self.change_state(AppState.PROCESSING)
 
@@ -226,6 +259,22 @@ class AppController(QObject):
             self.assistant.update()
         if hasattr(self.bubble, 'set_mode'):
             self.bubble.set_mode(self.is_red_mode)
+            
+    def on_local_mode_hotkey(self):
+        self.app_mode = AppMode.LOCAL if self.app_mode == AppMode.CLOUD else AppMode.CLOUD
+        logger.info(f"App Mode is now: {self.app_mode.name}")
+        
+        # Abort any in-flight request
+        self.on_abort_hotkey()
+        
+        if hasattr(self.assistant, 'set_mode'):
+            self.assistant.set_mode(self.app_mode == AppMode.LOCAL)
+            
+        # Optional: Show a speech bubble briefly to confirm mode switch
+        mode_str = "Local mode on" if self.app_mode == AppMode.LOCAL else "Cloud mode on"
+        self.bubble.show_message(mode_str, self.target_pos)
+        self.assistant.hide()
+        QTimer.singleShot(2000, lambda: [self.bubble.hide(), self.assistant.show()])
             
     def on_abort_hotkey(self):
         logger.info("Abort hotkey pressed! Resetting to idle.")
@@ -274,25 +323,34 @@ class AppController(QObject):
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
             active_app = None
+            self.current_monitor = None
         else:
-            image = capture_screen()
-            active_app = get_active_window_title()
+            image = getattr(self, 'prefetched_image', None)
+            active_app = getattr(self, 'prefetched_app', None)
+            self.current_monitor = getattr(self, 'prefetched_monitor', None)
+            if not image:
+                image, self.current_monitor = capture_screen()
+                from utils.window_manager import get_active_window_title
+                active_app = get_active_window_title()
+            self.prefetched_image = None
+            self.prefetched_app = None
+            self.prefetched_monitor = None
             
         if image:
-            try:
-                # save to data/images/
-                filename = f"img_{int(time.time())}.png"
-                filepath = os.path.join("data", "images", filename)
-                image.save(filepath)
-                self.current_image_path = filepath
-            except Exception as e:
-                logger.error(f"Failed to save image: {e}")
+            # Generate filepath but don't save synchronously to prevent lag
+            filename = f"img_{int(time.time())}.png"
+            filepath = os.path.join("data", "images", filename)
+            self.current_image_path = filepath
         
         # Run AI in background thread
-        self.ai_worker = AIWorker(
-            self.ai_client, 
+        WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
+        client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client
+        
+        self.ai_worker = WorkerClass(
+            client, 
             image, 
             question, 
+            image_path=self.current_image_path,
             current_task=self.current_task,
             previous_instruction=self.task_history if self.task_history else self.previous_instruction,
             is_detailed_mode=self.is_red_mode,
@@ -300,6 +358,64 @@ class AppController(QObject):
             parent=self
         )
         self.ai_worker.finished.connect(self.on_ai_finished)
+        self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
+        self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
+        self.ai_worker.start()
+
+    def on_audio_submitted(self, audio_bytes: bytes):
+        """
+        Triggered when a user submits a voice query and we receive the raw audio bytes.
+        """
+        logger.info("Audio submitted, sending raw bytes to AIWorker...")
+        self.change_state(AppState.PROCESSING)
+        
+        # We don't know the exact text yet because Gemini will transcribe it
+        self.current_task = "[Voice Query]"
+        self.previous_instruction = None
+        
+        self.current_query_start = time.time()
+        self.current_interaction_type = InteractionType.CAMERA if getattr(self, 'is_red_mode', False) else InteractionType.VOICE
+        self.current_image_path = None
+        
+        if getattr(self, 'is_red_mode', False):
+            image = self.camera_preview.get_current_frame()
+            active_app = None
+            self.current_monitor = None
+        else:
+            image = getattr(self, 'prefetched_image', None)
+            active_app = getattr(self, 'prefetched_app', None)
+            self.current_monitor = getattr(self, 'prefetched_monitor', None)
+            if not image:
+                image, self.current_monitor = capture_screen()
+                from utils.window_manager import get_active_window_title
+                active_app = get_active_window_title()
+            self.prefetched_image = None
+            self.prefetched_app = None
+            self.prefetched_monitor = None
+            
+        if image:
+            filename = f"img_{int(time.time())}.png"
+            filepath = os.path.join("data", "images", filename)
+            self.current_image_path = filepath
+        
+        WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
+        client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client
+        
+        self.ai_worker = WorkerClass(
+            client, 
+            image, 
+            question="", 
+            image_path=self.current_image_path,
+            audio_bytes=audio_bytes,
+            current_task=self.current_task,
+            previous_instruction=self.task_history if self.task_history else self.previous_instruction,
+            is_detailed_mode=self.is_red_mode,
+            active_app=active_app,
+            parent=self
+        )
+        self.ai_worker.finished.connect(self.on_ai_finished)
+        self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
+        self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
         self.ai_worker.start()
         
     def on_ai_finished(self, result: dict):
@@ -314,6 +430,10 @@ class AppController(QObject):
         response_time_ms = int((time.time() - getattr(self, 'current_query_start', time.time())) * 1000)
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
         
+        user_query = result.get("user_query")
+        if user_query and self.current_task == "[Voice Query]":
+            self.current_task = user_query
+            
         # Save to database
         if hasattr(self, 'current_task') and self.current_task:
             self.db.save_interaction(
@@ -322,30 +442,43 @@ class AppController(QObject):
                 query_text=self.current_task,
                 answer_text=answer_text,
                 image_path=getattr(self, 'current_image_path', None),
-                response_time_ms=response_time_ms
+                response_time_ms=response_time_ms,
+                mode="local" if getattr(self, 'app_mode', AppMode.CLOUD) == AppMode.LOCAL else "cloud",
+                model_name="qwen2.5vl:3b" if getattr(self, 'app_mode', AppMode.CLOUD) == AppMode.LOCAL else "gemini"
             )
         
-        screen_geom = QGuiApplication.primaryScreen().virtualGeometry()
-        w = screen_geom.width()
-        h = screen_geom.height()
-        offset_x = screen_geom.x()
-        offset_y = screen_geom.y()
+        if hasattr(self, 'current_monitor') and self.current_monitor:
+            w = self.current_monitor["width"]
+            h = self.current_monitor["height"]
+            offset_x = self.current_monitor["left"]
+            offset_y = self.current_monitor["top"]
+        else:
+            screen_geom = QGuiApplication.primaryScreen().virtualGeometry()
+            w = screen_geom.width()
+            h = screen_geom.height()
+            offset_x = screen_geom.x()
+            offset_y = screen_geom.y()
         
         target_coords = result.get("target_coordinates", [0, 0, 0, 0])
+        
+        ratio = QGuiApplication.primaryScreen().devicePixelRatio()
         
         if target_coords and target_coords != [0, 0, 0, 0]:
             ymin, xmin, ymax, xmax = target_coords
             # Target the bottom center of the element so the bubble doesn't cover it
-            x = int(((xmin + xmax) / 2 / 1000) * w) + offset_x
-            y = int((ymax / 1000) * h) + offset_y
+            x = int((((xmin + xmax) / 2 / 1000) * w + offset_x) / ratio)
+            y = int(((ymax / 1000) * h + offset_y) / ratio)
         else:
             # Fallback to screen_region
             region = result.get("screen_region", "center").lower()
-            x, y = w // 2 + offset_x, h // 2 + offset_y
-            if "top" in region: y = h // 6 + offset_y
-            elif "bottom" in region: y = int(h * 5/6) + offset_y
-            if "left" in region: x = w // 6 + offset_x
-            elif "right" in region: x = int(w * 5/6) + offset_x
+            raw_x, raw_y = w // 2 + offset_x, h // 2 + offset_y
+            if "top" in region: raw_y = h // 6 + offset_y
+            elif "bottom" in region: raw_y = int(h * 5/6) + offset_y
+            if "left" in region: raw_x = w // 6 + offset_x
+            elif "right" in region: raw_x = int(w * 5/6) + offset_x
+            
+            x = int(raw_x / ratio)
+            y = int(raw_y / ratio)
             
         if not self.is_red_mode:
             # Move assistant exactly to the target to point at it
@@ -358,25 +491,33 @@ class AppController(QObject):
             global_pos = self.camera_preview.mapToGlobal(QPoint(local_x, local_y))
             self.target_pos = global_pos
             
+        is_loading = result.get("is_loading", False)
         is_task_complete = result.get("is_task_complete", True)
+        is_error = result.get("is_error", False)
+        
+        if is_loading:
+            logger.info("AI detected the page is still loading. Retrying automatically in 1 second...")
+            self.change_state(AppState.PROCESSING)
+            QTimer.singleShot(1000, self.continue_task)
+            return
         
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
             
         self._pending_bubble_text = answer_text
         self._pending_target_pos = self.target_pos
         
-        # Use spoken_explanation if available, otherwise fallback to the short answer
-        spoken_text = result.get("spoken_explanation", answer_text)
+        self.tts.speak_stream_end()
         
-        # Stop any currently playing audio before starting a new one
-        self.tts.stop()
-            
-        if not spoken_text.strip():
-            self.on_tts_started()
-        else:
-            self.tts.speak(spoken_text)
+        if is_error:
+            spoken_err = result.get("spoken_explanation")
+            if spoken_err:
+                self.tts.speak(spoken_err)
+                
+        self.bubble.show_message(answer_text, self.target_pos)
+        self.assistant.hide()
+        self._pending_bubble_text = None
         
-        if answer_text:
+        if answer_text and not is_error:
             self.task_history.append(answer_text)
             
         copied_text = result.get("copied_text")
@@ -395,7 +536,8 @@ class AppController(QObject):
         elif not is_task_complete:
             logger.info("Task is not complete, waiting for user action.")
             self.change_state(AppState.WAITING_USER_ACTION)
-            self.previous_instruction = answer_text
+            if not is_error:
+                self.previous_instruction = answer_text
             
             # Start listening for a click
             self.click_listener = MouseClickListener(parent=self)
@@ -416,10 +558,12 @@ class AppController(QObject):
         QTimer.singleShot(500, self.continue_task)
         
     def continue_task(self):
-        if self.state != AppState.WAITING_USER_ACTION:
+        if self.state not in (AppState.WAITING_USER_ACTION, AppState.PROCESSING):
             return
             
         logger.info("Continuing multi-step task...")
+        self.bubble.hide()
+        self.assistant.show()
         self.change_state(AppState.PROCESSING)
         
         # Capture new screen or webcam
@@ -430,32 +574,36 @@ class AppController(QObject):
         if getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
             active_app = None
+            self.current_monitor = None
         else:
-            image = capture_screen()
+            image, self.current_monitor = capture_screen()
+            from utils.window_manager import get_active_window_title
             active_app = get_active_window_title()
             
         if image:
-            try:
-                # save to data/images/
-                filename = f"img_{int(time.time())}.png"
-                filepath = os.path.join("data", "images", filename)
-                image.save(filepath)
-                self.current_image_path = filepath
-            except Exception as e:
-                logger.error(f"Failed to save image: {e}")
+            # Generate filepath but don't save synchronously to prevent lag
+            filename = f"img_{int(time.time())}.png"
+            filepath = os.path.join("data", "images", filename)
+            self.current_image_path = filepath
         
         # We pass a placeholder question since the task context is passed separately
-        self.ai_worker = AIWorker(
-            self.ai_client, 
+        WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
+        client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client
+        
+        self.ai_worker = WorkerClass(
+            client, 
             image, 
             "I have completed the previous instruction. What is the next step?",
-            self.current_task,
-            self.previous_instruction,
-            self.is_red_mode,
-            active_app,
+            image_path=self.current_image_path,
+            current_task=self.current_task,
+            previous_instruction=self.task_history if self.task_history else self.previous_instruction,
+            is_detailed_mode=self.is_red_mode,
+            active_app=active_app,
             parent=self
         )
         self.ai_worker.finished.connect(self.on_ai_finished)
+        self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
+        self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
         self.ai_worker.start()
         
     def on_tts_started(self):

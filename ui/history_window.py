@@ -111,21 +111,45 @@ class HistoryWindow(QDialog):
             
         interactions = self.db.get_interactions_by_session(session_id)
         
+        # Group interactions by type
+        grouped = {
+            "VOICE": [],
+            "TEXT": [],
+            "CAMERA": []
+        }
+        
+        for ix in interactions:
+            itype = str(ix.get('interaction_type', 'text')).upper()
+            if itype not in grouped:
+                grouped[itype] = []
+            grouped[itype].append(ix)
+            
         html = f"<h2>Session Details</h2>"
-        for i, ix in enumerate(interactions):
-            html += f"<hr><h3>Interaction {i+1} ({ix['interaction_type']})</h3>"
-            html += f"<p><b>Time:</b> {ix['timestamp']}<br>"
-            if ix.get('response_time_ms'):
-                html += f"<b>Response Time:</b> {ix['response_time_ms']} ms</p>"
-            
-            html += f"<p><b>User Query:</b><br>{ix['query_text']}</p>"
-            
-            if ix.get('image_path') and os.path.exists(ix['image_path']):
-                img_path = os.path.abspath(ix['image_path']).replace("\\", "/")
-                # Make the image clickable by wrapping it in an anchor
-                html += f"<div><a href='file:///{img_path}'><img src='file:///{img_path}' width='400' style='cursor: pointer; border: 1px solid #ccc;'></a></div><br>"
+        
+        for itype in ["VOICE", "TEXT", "CAMERA"]:
+            if not grouped.get(itype):
+                continue
                 
-            html += f"<p><b>AI Response:</b><br>{ix['answer_text']}</p>"
+            html += f"<hr><h2>{itype.capitalize()} Interactions</h2>"
+            
+            for i, ix in enumerate(grouped[itype]):
+                html += f"<h3>Step {i+1}</h3>"
+                html += f"<p><b>Time:</b> {ix['timestamp']}<br>"
+                if ix.get('response_time_ms'):
+                    html += f"<b>Response Time:</b> {ix['response_time_ms']} ms<br>"
+                
+                mode_str = ix.get('mode', 'cloud').capitalize()
+                model_str = ix.get('model_name', 'gemini')
+                html += f"<b>Mode:</b> {mode_str} ({model_str})</p>"
+                
+                html += f"<p><b>User Query:</b><br>{ix['query_text']}</p>"
+                
+                if ix.get('image_path') and os.path.exists(ix['image_path']):
+                    img_path = os.path.abspath(ix['image_path']).replace("\\", "/")
+                    # Make the image clickable by wrapping it in an anchor
+                    html += f"<div><a href='file:///{img_path}'><img src='file:///{img_path}' width='400' style='cursor: pointer; border: 1px solid #ccc;'></a></div><br>"
+                    
+                html += f"<p><b>AI Response:</b><br>{ix['answer_text']}</p>"
             
         self.details_browser.setHtml(html)
 

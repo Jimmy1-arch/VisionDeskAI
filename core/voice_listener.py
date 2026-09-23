@@ -15,14 +15,24 @@ from utils.config import ConfigManager
 
 logger = setup_logger("VoiceListener")
 
+# Cache PyAudio instance globally to avoid the multi-second initialization lag on Windows
+_pyaudio_instance = None
+def get_pyaudio():
+    global _pyaudio_instance
+    if _pyaudio_instance is None:
+        _pyaudio_instance = pyaudio.PyAudio()
+    return _pyaudio_instance
+
 class VoiceListener(QThread):
     finished = Signal(str)
+    audio_finished = Signal(bytes)
     error = Signal(str)
     volume_changed = Signal(float)
     
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, is_local_mode=False):
         super().__init__(parent)
         self.recording = True
+        self.is_local_mode = is_local_mode
         aai.settings.api_key = ConfigManager.get_api_key("ASSEMBLYAI_API_KEY")
         
     def run(self):
@@ -31,9 +41,9 @@ class VoiceListener(QThread):
             chunk = 1024
             sample_format = pyaudio.paInt16
             channels = 1
-            fs = 44100
+            fs = 16000
             
-            p = pyaudio.PyAudio()
+            p = get_pyaudio()
             stream = p.open(format=sample_format,
                             channels=channels,
                             rate=fs,
@@ -55,9 +65,7 @@ class VoiceListener(QThread):
                 
             stream.stop_stream()
             stream.close()
-            p.terminate()
-            
-            logger.info("Recording stopped. Sending to AssemblyAI...")
+            # Do NOT terminate p because we reuse it for the next recording
             
             wav_io = io.BytesIO()
             wf = wave.open(wav_io, 'wb')
@@ -67,23 +75,32 @@ class VoiceListener(QThread):
             wf.writeframes(b''.join(frames))
             wf.close()
             
-            temp_path = "temp_recording.wav"
-            with open(temp_path, "wb") as f:
-                f.write(wav_io.getvalue())
-                
-            config = aai.TranscriptionConfig(language_detection=True)
-            transcriber = aai.Transcriber()
-            transcript = transcriber.transcribe(temp_path, config=config)
-            
-            if transcript.error:
-                self.error.emit(transcript.error)
+            if self.is_local_mode:
+                logger.info("Local Mode: Transcribing audio with faster-whisper...")
+                try:
+                    from faster_whisper import WhisperModel
+                    import tempfile
+                    
+                    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                        tf.write(wav_io.getvalue())
+                        temp_path = tf.name
+                        
+                    model = WhisperModel("base", device="cpu", compute_type="int8")
+                    segments, info = model.transcribe(temp_path, beam_size=5)
+                    text = "".join(segment.text for segment in segments)
+                    os.remove(temp_path)
+                    
+                    logger.info(f"Local transcript: {text}")
+                    if text.strip():
+                        self.finished.emit(text)
+                    else:
+                        self.error.emit("Could not hear anything clearly.")
+                except Exception as ex:
+                    logger.error(f"Local transcription error: {ex}")
+                    self.error.emit("Failed to transcribe locally.")
             else:
-                text = transcript.text or ""
-                logger.info(f"AssemblyAI Recognized: {text}")
-                self.finished.emit(text)
+                self.audio_finished.emit(wav_io.getvalue())
                 
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
                 
         except Exception as e:
             logger.error(f"VoiceListener error: {e}")

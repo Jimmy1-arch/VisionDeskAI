@@ -39,6 +39,7 @@ class AssistantWidget(QWidget):
         # Application state for visual changes
         self.app_state = "IDLE"
         self.is_red_mode = False
+        self.is_local_mode = False
         
         # Waveform state
         self.wave_heights = [0.2, 0.4, 0.6, 0.4, 0.2]
@@ -53,6 +54,10 @@ class AssistantWidget(QWidget):
     def toggle_learning_mode(self, is_enabled: bool):
         self.is_learning_mode = is_enabled
         logger.info(f"UI Learning Mode set to: {is_enabled}")
+        self.update()
+        
+    def set_mode(self, is_local_mode: bool):
+        self.is_local_mode = is_local_mode
         self.update()
         
     def set_audio_level(self, level: float):
@@ -200,3 +205,11 @@ class AssistantWidget(QWidget):
                 
                 # Draw rounded rect for each bar
                 painter.drawRoundedRect(x, y, bar_width, h, 1.5, 1.5)
+
+        if getattr(self, 'is_local_mode', False):
+            painter.setPen(QColor(255, 255, 255, 200))
+            font = painter.font()
+            font.setPointSize(6)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(QRectF(0, center.y() + base_radius, self.width(), 15), Qt.AlignmentFlag.AlignCenter, "LOCAL")

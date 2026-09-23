@@ -20,8 +20,9 @@ class HotkeyManager(QObject):
     mode_hotkey_pressed = Signal()
     abort_hotkey_pressed = Signal()
     history_hotkey_pressed = Signal()
+    local_mode_hotkey_pressed = Signal()
 
-    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+t', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+shift+h'):
+    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+q', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+h', local_mode_hotkey='ctrl+shift+l'):
         super().__init__()
         self.text_hotkey = text_hotkey
         self.voice_blue_hotkey = voice_blue_hotkey
@@ -29,6 +30,7 @@ class HotkeyManager(QObject):
         self.mode_hotkey = mode_hotkey
         self.abort_hotkey = abort_hotkey
         self.history_hotkey = history_hotkey
+        self.local_mode_hotkey = local_mode_hotkey
 
     def start(self):
         try:
@@ -38,6 +40,7 @@ class HotkeyManager(QObject):
             keyboard.add_hotkey(self.mode_hotkey, self._on_mode_hotkey)
             keyboard.add_hotkey(self.abort_hotkey, self._on_abort_hotkey)
             keyboard.add_hotkey(self.history_hotkey, self._on_history_hotkey)
+            keyboard.add_hotkey(self.local_mode_hotkey, self._on_local_mode_hotkey)
             
             # PTT Support
             keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
@@ -51,6 +54,7 @@ class HotkeyManager(QObject):
             logger.info(f"Registered mode toggle hotkey: {self.mode_hotkey}")
             logger.info(f"Registered abort hotkey: {self.abort_hotkey}")
             logger.info(f"Registered history hotkey: {self.history_hotkey}")
+            logger.info(f"Registered local mode toggle hotkey: {self.local_mode_hotkey}")
         except ImportError as e:
             logger.error("Failed to register hotkey. Are you running as Administrator?")
             raise e
@@ -84,10 +88,12 @@ class HotkeyManager(QObject):
         logger.info(f"History hotkey {self.history_hotkey} pressed!")
         self.history_hotkey_pressed.emit()
 
+    def _on_local_mode_hotkey(self):
+        logger.info(f"Local Mode toggle hotkey {self.local_mode_hotkey} pressed!")
+        self.local_mode_hotkey_pressed.emit()
+
     def stop(self):
         try:
-            if self.ptt_monitor:
-                self.ptt_monitor.stop()
             keyboard.remove_all_hotkeys()
             logger.info("Removed all hotkeys.")
         except Exception as e:

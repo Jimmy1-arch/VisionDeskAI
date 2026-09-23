@@ -25,6 +25,9 @@ def main():
     # Load environment variables from a .env file if present
     load_dotenv()
     
+    # Suppress benign Qt DPI awareness warnings on Windows
+    os.environ["QT_LOGGING_RULES"] = "qt.qpa.window=false"
+    
     # Set up the application logger
     logger = setup_logger("Main")
     logger.info("Starting VisionDesk AI...")
@@ -58,6 +61,7 @@ def main():
     hotkey_mgr.mode_hotkey_pressed.connect(controller.on_mode_hotkey)
     hotkey_mgr.abort_hotkey_pressed.connect(controller.on_abort_hotkey)
     hotkey_mgr.history_hotkey_pressed.connect(controller.on_history_hotkey)
+    hotkey_mgr.local_mode_hotkey_pressed.connect(controller.on_local_mode_hotkey)
     
     # Start listening for global hotkeys in a separate thread
     try:

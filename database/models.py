@@ -27,6 +27,8 @@ class Interaction(Base):
     image_path = Column(String(500), nullable=True)  # Path to local image if any
     answer_text = Column(Text, nullable=False)
     response_time_ms = Column(Integer, nullable=True)
+    mode = Column(String(50), nullable=True, default="cloud")
+    model_name = Column(String(100), nullable=True, default="gemini")
 
     def to_dict(self):
         return {
@@ -37,5 +39,7 @@ class Interaction(Base):
             "query_text": self.query_text,
             "image_path": self.image_path,
             "answer_text": self.answer_text,
-            "response_time_ms": self.response_time_ms
+            "response_time_ms": self.response_time_ms,
+            "mode": self.mode,
+            "model_name": self.model_name
         }

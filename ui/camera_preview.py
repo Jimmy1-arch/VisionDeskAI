@@ -21,7 +21,7 @@ class CameraPreviewWidget(QWidget):
         self.setWindowFlags(Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         
-        self.setFixedSize(500, 380) # Increased to account for drop shadow and border margins
+        self.setFixedSize(640, 480) # Increased to account for drop shadow and border margins
         
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10) # Margin for shadow
@@ -129,13 +129,22 @@ class CameraPreviewWidget(QWidget):
             
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(gradient))
-            painter.drawRect(0, 0, target_width, 24)
+            painter.drawRect(0, 0, target_width, 36)
             
             # Draw Title Text
             painter.setPen(QColor(255, 255, 255))
             font = QFont("Arial", 9, QFont.Weight.Bold)
             painter.setFont(font)
-            painter.drawText(12, 17, "AGENT:")
+            painter.drawText(12, 17, "AGENT: ")
+            
+            # Calculate offset for the rest of the text
+            hello_x = 12 + painter.fontMetrics().horizontalAdvance("AGENT: ")
+            
+            # Draw Hello Guys and instruction text in italics
+            inst_font = QFont("Arial", 8, QFont.Weight.Normal, True)
+            painter.setFont(inst_font)
+            painter.drawText(hello_x, 17, "Hello Guys,")
+            painter.drawText(hello_x, 30, "wait for sometime for the agent to capture image")
             
             painter.setClipping(False) # Remove clipping for borders
             
@@ -150,7 +159,7 @@ class CameraPreviewWidget(QWidget):
             if self.blink_state:
                 painter.setBrush(QBrush(QColor(255, 60, 60)))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawEllipse(target_width - 70, 20, 12, 12)
+                painter.drawEllipse(target_width - 70, 7, 10, 10)
             
             # Toggle blink state every ~15 frames (approx 500ms)
             self.frame_count += 1
@@ -159,9 +168,9 @@ class CameraPreviewWidget(QWidget):
                 
             # Text "REC"
             painter.setPen(QColor(255, 255, 255))
-            font = QFont("Arial", 10, QFont.Weight.Bold)
+            font = QFont("Baskerville", 10, QFont.Weight.Bold)
             painter.setFont(font)
-            painter.drawText(target_width - 50, 31, "REC")
+            painter.drawText(target_width - 55, 17, "REC")
             
             painter.end()
             self.image_label.setPixmap(canvas)
