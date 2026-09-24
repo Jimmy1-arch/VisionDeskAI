@@ -156,14 +156,7 @@ class TTSService(QObject):
                 if audio_data is None:
                     break
                     
-                # Wait for the previous sentence to finish playing
-                while pygame.mixer.music.get_busy() and self._is_active:
-                    await asyncio.sleep(0.01)
-                    
-                if not self._is_active:
-                    break
-
-                # Decode audio data and generate RMS values for sync
+                # Decode audio data and generate RMS values for sync FIRST
                 try:
                     decoded = miniaudio.decode(audio_data)
                     samples = np.array(decoded.samples, dtype=np.int16)
@@ -180,10 +173,18 @@ class TTSService(QObject):
                                 # Normalize slightly boosted so it looks good (max is 32768)
                                 norm_rms = min(1.0, (rms / 32768.0) * 3.0)
                                 sentence_rms.append(norm_rms)
-                    self._rms_values = sentence_rms
                 except Exception as e:
                     logger.error(f"Failed to calculate audio RMS: {e}")
-                    self._rms_values = []
+                    sentence_rms = []
+
+                # Wait for the previous sentence to finish playing
+                while pygame.mixer.music.get_busy() and self._is_active:
+                    await asyncio.sleep(0.01)
+                    
+                if not self._is_active:
+                    break
+
+                self._rms_values = sentence_rms
 
                 # Play the new sentence immediately
                 audio_io = io.BytesIO(audio_data)
@@ -210,7 +211,11 @@ class TTSService(QObject):
     def speak_stream_start(self, voice: str = "en-US-AvaMultilingualNeural", is_local: bool = False):
         self.stop()
         self._is_active = True
-        self._sentence_queue = asyncio.Queue()
+        
+        async def init_queue():
+            self._sentence_queue = asyncio.Queue()
+            
+        asyncio.run_coroutine_threadsafe(init_queue(), self._loop).result()
         self._current_task = asyncio.run_coroutine_threadsafe(self._speak_stream_coro(voice), self._loop)
 
     def speak_stream_append(self, sentence: str):
@@ -237,16 +242,24 @@ class TTSService(QObject):
                         await audio_queue.put(None)
                         break
                         
-                    communicate = edge_tts.Communicate(sentence, voice, rate="+15%")
                     audio_data = b""
-                    try:
-                        async for chunk in communicate.stream():
-                            if not self._is_active:
+                    retries = 3
+                    for attempt in range(retries):
+                        communicate = edge_tts.Communicate(sentence, voice, rate="+15%")
+                        try:
+                            async for chunk in communicate.stream():
+                                if not self._is_active:
+                                    break
+                                if chunk["type"] == "audio":
+                                    audio_data += chunk["data"]
+                            
+                            # If we successfully got audio, break out of retry loop
+                            if audio_data:
                                 break
-                            if chunk["type"] == "audio":
-                                audio_data += chunk["data"]
-                    except Exception as e:
-                        logger.error(f"TTS Stream Error: {e}")
+                        except Exception as e:
+                            logger.error(f"TTS Stream Error on attempt {attempt+1}: {e}")
+                            if attempt < retries - 1:
+                                await asyncio.sleep(0.5)
                         
                     if audio_data:
                         await audio_queue.put(audio_data)
@@ -258,12 +271,6 @@ class TTSService(QObject):
                 if audio_data is None:
                     break
                     
-                while pygame.mixer.music.get_busy() and self._is_active:
-                    await asyncio.sleep(0.01)
-                    
-                if not self._is_active:
-                    break
-
                 try:
                     decoded = miniaudio.decode(audio_data)
                     samples = np.array(decoded.samples, dtype=np.int16)
@@ -276,18 +283,29 @@ class TTSService(QObject):
                                 rms = np.sqrt(np.mean(chunk.astype(np.float32)**2))
                                 norm_rms = min(1.0, (rms / 32768.0) * 3.0)
                                 sentence_rms.append(norm_rms)
-                    self._rms_values = sentence_rms
                 except Exception as e:
                     logger.error(f"Failed to calculate audio RMS: {e}")
-                    self._rms_values = []
+                    sentence_rms = []
 
-                audio_io = io.BytesIO(audio_data)
-                pygame.mixer.music.load(audio_io)
-                pygame.mixer.music.play()
-                
-                if first_sentence:
-                    self.started.emit()
-                    first_sentence = False
+                while pygame.mixer.music.get_busy() and self._is_active:
+                    await asyncio.sleep(0.01)
+                    
+                if not self._is_active:
+                    break
+                    
+                self._rms_values = sentence_rms
+
+                try:
+                    audio_io = io.BytesIO(audio_data)
+                    pygame.mixer.music.load(audio_io)
+                    pygame.mixer.music.play()
+                    
+                    if first_sentence:
+                        self.started.emit()
+                        first_sentence = False
+                except Exception as e:
+                    logger.error(f"Failed to play audio chunk: {e}")
+                    continue
                 
             while pygame.mixer.music.get_busy() and self._is_active:
                 await asyncio.sleep(0.05)

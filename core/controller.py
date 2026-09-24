@@ -12,12 +12,15 @@ from ui.overlay import OverlayWidget
 from ui.bubble import SpeechBubble
 from ui.input_box import InputBox
 from ui.history_window import HistoryWindow
+from ui.help_window import HelpWindow
 from core.voice_listener import VoiceListener
 from core.tts_service import TTSService
 from animation.cursor_follow import CursorTracker
 from animation.transitions import lerp_point
-from capture.screenshot import capture_screen
 from ui.camera_preview import CameraPreviewWidget
+from ui.selection_overlay import SelectionOverlay
+from capture.selection import process_selection
+from capture.screenshot import capture_all_screens, capture_screen
 from ai.gemini_client import GeminiClient
 from ai.local_worker import LocalAIWorker, LocalAIClient
 from core.state import AppState
@@ -103,6 +106,14 @@ class AppController(QObject):
         self.previous_instruction = None
         self.task_history = []
         self.click_listener = None
+        
+        # Selection state
+        self.active_selection_crop = None
+        self.active_selection_hint = ""
+        self.selection_overlays = []
+        self.selection_timer = QTimer()
+        self.selection_timer.setSingleShot(True)
+        self.selection_timer.timeout.connect(self.clear_selection)
         
         # Initialize UI components
         screen = QGuiApplication.primaryScreen().geometry()
@@ -270,24 +281,127 @@ class AppController(QObject):
         if hasattr(self.assistant, 'set_mode'):
             self.assistant.set_mode(self.app_mode == AppMode.LOCAL)
             
-        # Optional: Show a speech bubble briefly to confirm mode switch
-        mode_str = "Local mode on" if self.app_mode == AppMode.LOCAL else "Cloud mode on"
+        # Show a speech bubble and speak
+        mode_str = "Switched to Local mode" if self.app_mode == AppMode.LOCAL else "Switched to Cloud mode"
         self.bubble.show_message(mode_str, self.target_pos)
         self.assistant.hide()
+        
+        self.tts.speak_stream_start()
+        self.tts.speak_stream_append(mode_str)
+        self.tts.speak_stream_end()
+        
         QTimer.singleShot(2000, lambda: [self.bubble.hide(), self.assistant.show()])
             
     def on_abort_hotkey(self):
         logger.info("Abort hotkey pressed! Resetting to idle.")
+        logger.info("Abort hotkey pressed! Resetting to idle.")
         if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
-            # PyQt QThread termination is abrupt but acceptable here for a quick abort
             self.ai_worker.terminate()
             self.ai_worker.wait()
+        self.clear_selection()
         self.reset_to_idle()
+        
+    def clear_selection(self):
+        self.active_selection_crop = None
+        self.active_selection_hint = ""
+        self.selection_timer.stop()
+        for overlay in self.selection_overlays:
+            overlay.hide()
+            overlay.deleteLater()
+        self.selection_overlays.clear()
+        
+        if hasattr(self, 'assistant') and hasattr(self, 'is_red_mode'):
+            self.assistant.is_red_mode = self.is_red_mode
+            self.assistant.update()
+            if hasattr(self, 'bubble'):
+                self.bubble.set_mode(self.is_red_mode)
+        
+    def on_selection_hotkey(self):
+        if self.app_mode != AppMode.LOCAL:
+            self.bubble.show_message("Draw to Ask works in Local Mode. Press Ctrl+Shift+L.", self.target_pos)
+            self.assistant.hide()
+            QTimer.singleShot(3000, lambda: [self.bubble.hide(), self.assistant.show()])
+            return
+            
+        if self.is_red_mode:
+            self.bubble.show_message("Draw to Ask works on screen only.", self.target_pos)
+            self.assistant.hide()
+            QTimer.singleShot(3000, lambda: [self.bubble.hide(), self.assistant.show()])
+            return
+
+        if self.selection_overlays:
+            # Toggle off
+            self.clear_selection()
+            return
+
+        self.assistant.is_red_mode = True
+        self.assistant.update()
+        if hasattr(self, 'bubble'):
+            self.bubble.set_mode(True)
+
+        # Pre-capture all screens
+        from capture.screenshot import capture_all_screens
+        self._selection_screens = capture_all_screens()
+
+        # Show overlays
+        screens = QGuiApplication.screens()
+        for i, screen in enumerate(screens):
+            overlay = SelectionOverlay(i, screen.geometry())
+            overlay.selected.connect(self.on_selection_completed)
+            overlay.cancelled.connect(self.on_selection_cancelled)
+            self.selection_overlays.append(overlay)
+            overlay.show()
+            
+    def on_selection_completed(self, screen_index, points, overlay_size):
+        try:
+            if not self._selection_screens or screen_index >= len(self._selection_screens):
+                return
+                
+            screenshot = self._selection_screens[screen_index]
+            from capture.selection import process_selection
+            crop, annotated, hint = process_selection(points, overlay_size, screenshot)
+            
+            if crop:
+                self.active_selection_crop = crop
+                self.active_selection_hint = hint
+                self.selection_timer.start(60000) # Expire in 60s
+                
+                self.bubble.show_message("Got it, ask me about it", self.target_pos)
+                self.assistant.hide()
+                QTimer.singleShot(2500, lambda: [self.bubble.hide(), self.assistant.show()])
+        except Exception as e:
+            logger.error(f"Selection processing error: {e}")
+            self.bubble.show_message("Failed to process selection.", self.target_pos)
+        finally:
+            # Hide all other overlays immediately
+            self._selection_screens = []
+            for overlay in self.selection_overlays:
+                # keep the active one so it can animate fade-out
+                if overlay.monitor_index != screen_index:
+                    overlay.hide()
+                    overlay.deleteLater()
+            self.selection_overlays = [o for o in self.selection_overlays if o.monitor_index == screen_index]
+            # Will be fully cleared in 500ms or on next action
+            QTimer.singleShot(500, self.clear_overlays_only)
+
+    def clear_overlays_only(self):
+        for overlay in self.selection_overlays:
+            overlay.hide()
+            overlay.deleteLater()
+        self.selection_overlays.clear()
+        
+    def on_selection_cancelled(self):
+        self.clear_selection()
         
     def on_history_hotkey(self):
         logger.info("History hotkey pressed! Opening History Window.")
         self.history_window = HistoryWindow(self.db)
         self.history_window.show()
+        
+    def on_help_hotkey(self):
+        logger.info("Help hotkey pressed! Opening Help Window.")
+        self.help_window = HelpWindow()
+        self.help_window.show()
         
     def on_voice_error(self, err: str):
         logger.error(f"Voice input error: {err}")
@@ -341,25 +455,40 @@ class AppController(QObject):
             filename = f"img_{int(time.time())}.png"
             filepath = os.path.join("data", "images", filename)
             self.current_image_path = filepath
+            
+        is_selection = False
+        if self.app_mode == AppMode.LOCAL and self.active_selection_crop:
+            image = self.active_selection_crop
+            is_selection = True
+            if not question.strip():
+                question = "What is this? Explain briefly."
+            self.clear_selection()
         
         # Run AI in background thread
         WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
         client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client
         
-        self.ai_worker = WorkerClass(
-            client, 
-            image, 
-            question, 
-            image_path=self.current_image_path,
-            current_task=self.current_task,
-            previous_instruction=self.task_history if self.task_history else self.previous_instruction,
-            is_detailed_mode=self.is_red_mode,
-            active_app=active_app,
-            parent=self
-        )
+        kwargs = {
+            "client": client,
+            "image": image,
+            "question": question,
+            "image_path": self.current_image_path,
+            "current_task": self.current_task,
+            "previous_instruction": self.task_history if self.task_history else self.previous_instruction,
+            "is_detailed_mode": self.is_red_mode,
+            "active_app": active_app,
+            "parent": self
+        }
+        if self.app_mode == AppMode.LOCAL:
+            kwargs["is_selection_query"] = is_selection
+            
+        self.ai_worker = WorkerClass(**kwargs)
+        
         self.ai_worker.finished.connect(self.on_ai_finished)
         self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
         self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
+        if hasattr(self.ai_worker, 'ui_stream'):
+            self.ai_worker.ui_stream.connect(self.on_ui_stream)
         self.ai_worker.start()
 
     def on_audio_submitted(self, audio_bytes: bytes):
@@ -397,26 +526,49 @@ class AppController(QObject):
             filename = f"img_{int(time.time())}.png"
             filepath = os.path.join("data", "images", filename)
             self.current_image_path = filepath
+            
+        is_selection = False
+        if self.app_mode == AppMode.LOCAL and self.active_selection_crop:
+            image = self.active_selection_crop
+            is_selection = True
+            self.clear_selection()
         
         WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
         client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client
         
-        self.ai_worker = WorkerClass(
-            client, 
-            image, 
-            question="", 
-            image_path=self.current_image_path,
-            audio_bytes=audio_bytes,
-            current_task=self.current_task,
-            previous_instruction=self.task_history if self.task_history else self.previous_instruction,
-            is_detailed_mode=self.is_red_mode,
-            active_app=active_app,
-            parent=self
-        )
+        kwargs = {
+            "client": client,
+            "image": image,
+            "question": "",
+            "image_path": self.current_image_path,
+            "audio_bytes": audio_bytes,
+            "current_task": self.current_task,
+            "previous_instruction": self.task_history if self.task_history else self.previous_instruction,
+            "is_detailed_mode": self.is_red_mode,
+            "active_app": active_app,
+            "parent": self
+        }
+        if self.app_mode == AppMode.LOCAL:
+            kwargs["is_selection_query"] = is_selection
+            
+        self.ai_worker = WorkerClass(**kwargs)
         self.ai_worker.finished.connect(self.on_ai_finished)
         self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
         self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
+        if hasattr(self.ai_worker, 'ui_stream'):
+            self.ai_worker.ui_stream.connect(self.on_ui_stream)
         self.ai_worker.start()
+        
+    def on_ui_stream(self, text: str):
+        if text and self.state == AppState.PROCESSING:
+            self.change_state(AppState.ANSWERING)
+            
+        if text:
+            # Strip coordinates if they start appearing so UI doesn't show raw brackets at end
+            import re
+            clean_text = re.sub(r'\[\d*(?:,\s*\d*)*\]?', '', text).strip()
+            self._pending_bubble_text = clean_text
+            self.bubble.show_message(clean_text, getattr(self, 'target_pos', self.assistant.pos()))
         
     def on_ai_finished(self, result: dict):
         """
@@ -604,6 +756,8 @@ class AppController(QObject):
         self.ai_worker.finished.connect(self.on_ai_finished)
         self.ai_worker.text_stream.connect(self.tts.speak_stream_append)
         self.tts.speak_stream_start(is_local=(self.app_mode == AppMode.LOCAL))
+        if hasattr(self.ai_worker, 'ui_stream'):
+            self.ai_worker.ui_stream.connect(self.on_ui_stream)
         self.ai_worker.start()
         
     def on_tts_started(self):
@@ -638,5 +792,6 @@ class AppController(QObject):
         self.overlay.hide_highlight()
         self.bubble.hide()
         self.input_box.hide()
+        self.clear_selection()
         self.change_state(AppState.IDLE)
         self.assistant.show()

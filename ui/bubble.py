@@ -4,7 +4,7 @@ ui/bubble.py
 A floating, styled speech bubble widget that displays the text response from the AI.
 """
 
-from PySide6.QtWidgets import QWidget, QLabel, QHBoxLayout, QVBoxLayout
+from PySide6.QtWidgets import QWidget, QLabel, QHBoxLayout, QVBoxLayout, QScrollArea
 from PySide6.QtCore import Qt, QObject, Signal, QPointF
 from PySide6.QtGui import QFont, QPainter, QColor, QRadialGradient, QPolygonF
 import pynput
@@ -88,10 +88,10 @@ class SpeechBubble(QWidget):
         
         self.text_label = QLabel(self)
         self.text_label.setWordWrap(True)
-        self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.text_label.setMinimumWidth(85)
-        self.text_label.setMaximumWidth(250)
-        self.text_label.setMinimumHeight(22)
+        self.text_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # Wider width, reversing the previous narrow shape
+        self.text_label.setMinimumWidth(300)
+        self.text_label.setMaximumWidth(450)
         
         font = QFont("Segoe UI", 10)
         font.setPixelSize(13)
@@ -99,7 +99,18 @@ class SpeechBubble(QWidget):
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
         self.text_label.setFont(font)
         
-        self.bottom_layout.addWidget(self.text_label)
+        # Add scroll area for long responses
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setWidget(self.text_label)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        
+        # Set max height to keep the bubble relatively small vertically
+        self.scroll_area.setMaximumHeight(150)
+        self.scroll_area.setMinimumHeight(40)
+        
+        self.bottom_layout.addWidget(self.scroll_area)
         self.bottom_layout.addStretch()
         
         self.layout.addLayout(self.bottom_layout)
@@ -111,22 +122,55 @@ class SpeechBubble(QWidget):
     def set_mode(self, is_detailed: bool):
         self.arrow.set_mode(is_detailed)
         
+        # Apply the background color and border radius to the ScrollArea so corners stay rounded
+        # Make the inner QLabel transparent
         base_style = """
+            QScrollArea {
+                background-color: %s;
+                border-radius: 12px;
+                border: none;
+            }
+            QScrollArea > QWidget > QWidget {
+                background: transparent;
+            }
             QLabel {
                 color: #FFFFFF;
-                background-color: %s;
-                border-radius: 5px;
-                padding: 3px 7px;
+                background-color: transparent;
+                padding: 12px 15px;
                 border: none;
+            }
+            QScrollBar:vertical {
+                border: none;
+                background: rgba(0, 0, 0, 0.1);
+                width: 6px;
+                border-radius: 3px;
+                margin: 4px 2px 4px 0px;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(255, 255, 255, 0.5);
+                min-height: 20px;
+                border-radius: 3px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: none;
             }
         """
         if is_detailed:
-            self.text_label.setStyleSheet(base_style % "#FF6464")
+            self.scroll_area.setStyleSheet(base_style % "#FF6464")
         else:
-            self.text_label.setStyleSheet(base_style % "#4B8CF6")
+            self.scroll_area.setStyleSheet(base_style % "#4B8CF6")
 
     def show_message(self, text: str, pos):
         self.text_label.setText(text)
+        
+        # Adjust height based on content or max out at 150
+        doc_height = self.text_label.sizeHint().height()
+        new_height = min(doc_height + 5, 150)
+        self.scroll_area.setFixedHeight(new_height)
+        
         self.adjustSize()
         
         from PySide6.QtGui import QGuiApplication
@@ -179,4 +223,11 @@ class SpeechBubble(QWidget):
             self.scroll_signals.scroll_requested.emit(int(x), int(y), int(dy))
 
     def handle_global_scroll(self, x, y, dy):
-        pass
+        if hasattr(self, 'scroll_area'):
+            bar = self.scroll_area.verticalScrollBar()
+            # dy is usually 1 or -1 for standard scroll, adjust step accordingly
+            step = bar.singleStep() * 3
+            if dy > 0:
+                bar.setValue(bar.value() - step)
+            elif dy < 0:
+                bar.setValue(bar.value() + step)

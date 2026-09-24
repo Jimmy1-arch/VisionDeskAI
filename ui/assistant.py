@@ -7,8 +7,8 @@ The main floating Assistant widget that renders the Clicky character using PySid
 import math
 from PySide6.QtWidgets import QWidget
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPainter, QColor, QRadialGradient, QPolygonF
-from PySide6.QtCore import QPointF
+from PySide6.QtGui import QPainter, QColor, QRadialGradient, QPolygonF, QConicalGradient, QPen
+from PySide6.QtCore import QPointF, QRectF
 import random
 from utils.logger import setup_logger
 
@@ -138,8 +138,6 @@ class AssistantWidget(QWidget):
         # Draw inner icon (Arrow)
         if self.app_state == "PROCESSING":
             # Draw continuous circular fading spinner
-            from PySide6.QtGui import QConicalGradient, QPen
-            from PySide6.QtCore import QRectF
             
             painter.save()
             painter.translate(center)

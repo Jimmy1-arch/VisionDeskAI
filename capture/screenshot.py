@@ -37,3 +37,14 @@ def capture_screen():
     img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
     logger.info(f"Captured screen of size {img.size} with offset ({active_monitor['left']}, {active_monitor['top']})")
     return img, active_monitor
+
+def capture_all_screens():
+    """Captures all connected monitors and returns a list of PIL Images."""
+    sct = get_sct()
+    images = []
+    # sct.monitors[0] is the bounding box of all monitors combined, skip it
+    for monitor in sct.monitors[1:]:
+        sct_img = sct.grab(monitor)
+        img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+        images.append(img)
+    return images

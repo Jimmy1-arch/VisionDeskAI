@@ -58,29 +58,39 @@ class LocalAIClient:
         vision_keywords = ["screen", "this", "here", "where is", "what's on", "what is on", "error", "summarize"]
         return any(kw in q_lower for kw in vision_keywords)
 
-    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None) -> dict:
+    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None, ui_stream_callback=None, is_detailed_mode: bool = False, is_selection_query: bool = False) -> dict:
         """
         Query Ollama. If image_bytes is provided and heuristic passes, send vision request.
         Otherwise, text-only request for lower latency.
         """
-        use_vision = self.should_use_vision(prompt) if image_bytes else False
+        use_vision = True if (image_bytes and (is_detailed_mode or is_selection_query)) else (self.should_use_vision(prompt) if image_bytes else False)
         
-        system_prompt = (
-            "You are a helpful, friendly desktop assistant. "
-            "Answer directly and concisely in 2-5 spoken-style sentences unless asked for more. "
-            "Do not use markdown formatting or symbols because your answer will be read aloud by TTS. "
-        )
+        from ai.prompts import LOCAL_SELECTION_SYSTEM_PROMPT
         
-        if use_vision:
-            system_prompt += (
-                "You can see the user's screen. If the user asks where something is, respond with its exact absolute pixel coordinates "
-                "in the format [ymin, xmin, ymax, xmax] at the end of your response. Never invent UI that isn't visible. "
-                "Say so if you cannot see something."
-            )
+        if is_selection_query:
+            system_prompt = LOCAL_SELECTION_SYSTEM_PROMPT
         else:
-            system_prompt += (
-                "You are answering a general question. You do not have access to the screen for this query."
+            system_prompt = (
+                "You are a helpful, precise, and friendly desktop assistant. "
+                "Explain your answers in detail, like a knowledgeable friend breaking things down clearly. "
+                "Be elaborate and provide helpful context, but do not use markdown formatting or symbols because your answer will be read aloud by TTS. "
             )
+            
+            if use_vision:
+                system_prompt += (
+                    "You can see the user's screen. If the user asks where something is, respond with its exact absolute pixel coordinates "
+                    "in the format [ymin, xmin, ymax, xmax] at the end of your response. Never invent UI that isn't visible. "
+                    "Say so if you cannot see something."
+                )
+            else:
+                system_prompt += (
+                    "You are answering a general question. You do not have access to the screen for this query."
+                )
+                
+        # Fast TTFT for selection queries
+        num_predict = 1024
+        if is_selection_query:
+            num_predict = 150
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -99,19 +109,42 @@ class LocalAIClient:
                 stream=True,
                 keep_alive="30m",
                 options={
-                    "temperature": 0.3,
+                    "temperature": 0.4,
                     "num_ctx": 4096,
-                    "num_predict": 400
+                    "num_predict": num_predict
                 }
             )
 
             full_text = ""
+            last_spoken_len = 0
+            import re
+            
             for chunk in response:
                 content = chunk['message']['content']
                 if content:
                     full_text += content
+                    
+                    if ui_stream_callback:
+                        ui_stream_callback(full_text.strip())
+                        
                     if stream_callback:
-                        stream_callback(content)
+                        sentences = re.split(r'([.!?\n]+)', full_text)
+                        complete_sentences = ""
+                        for i in range(0, len(sentences) - 1, 2):
+                            complete_sentences += sentences[i] + sentences[i+1]
+                            
+                        if len(complete_sentences) > last_spoken_len:
+                            new_text = complete_sentences[last_spoken_len:]
+                            # Strip out coordinate markers if they are partially matching so TTS doesn't speak them
+                            # It's tricky to strip partial coordinates, but at least we don't speak word-by-word
+                            if new_text.strip():
+                                stream_callback(new_text)
+                            last_spoken_len = len(complete_sentences)
+                            
+            if stream_callback and len(full_text) > last_spoken_len:
+                new_text = full_text[last_spoken_len:]
+                if new_text.strip():
+                    stream_callback(new_text)
                         
             return {"answer": full_text.strip(), "is_error": False, "is_task_complete": True}
             

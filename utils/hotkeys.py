@@ -21,8 +21,10 @@ class HotkeyManager(QObject):
     abort_hotkey_pressed = Signal()
     history_hotkey_pressed = Signal()
     local_mode_hotkey_pressed = Signal()
+    selection_hotkey_pressed = Signal()
+    help_hotkey_pressed = Signal()
 
-    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+q', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+h', local_mode_hotkey='ctrl+shift+l'):
+    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+q', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+h', local_mode_hotkey='ctrl+shift+l', selection_hotkey='ctrl+shift+d', help_hotkey='ctrl+/'):
         super().__init__()
         self.text_hotkey = text_hotkey
         self.voice_blue_hotkey = voice_blue_hotkey
@@ -31,6 +33,8 @@ class HotkeyManager(QObject):
         self.abort_hotkey = abort_hotkey
         self.history_hotkey = history_hotkey
         self.local_mode_hotkey = local_mode_hotkey
+        self.selection_hotkey = selection_hotkey
+        self.help_hotkey = help_hotkey
 
     def start(self):
         try:
@@ -41,6 +45,8 @@ class HotkeyManager(QObject):
             keyboard.add_hotkey(self.abort_hotkey, self._on_abort_hotkey)
             keyboard.add_hotkey(self.history_hotkey, self._on_history_hotkey)
             keyboard.add_hotkey(self.local_mode_hotkey, self._on_local_mode_hotkey)
+            keyboard.add_hotkey(self.selection_hotkey, self._on_selection_hotkey)
+            keyboard.add_hotkey(self.help_hotkey, self._on_help_hotkey)
             
             # PTT Support
             keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
@@ -55,6 +61,8 @@ class HotkeyManager(QObject):
             logger.info(f"Registered abort hotkey: {self.abort_hotkey}")
             logger.info(f"Registered history hotkey: {self.history_hotkey}")
             logger.info(f"Registered local mode toggle hotkey: {self.local_mode_hotkey}")
+            logger.info(f"Registered selection hotkey: {self.selection_hotkey}")
+            logger.info(f"Registered help hotkey: {self.help_hotkey}")
         except ImportError as e:
             logger.error("Failed to register hotkey. Are you running as Administrator?")
             raise e
@@ -91,6 +99,14 @@ class HotkeyManager(QObject):
     def _on_local_mode_hotkey(self):
         logger.info(f"Local Mode toggle hotkey {self.local_mode_hotkey} pressed!")
         self.local_mode_hotkey_pressed.emit()
+        
+    def _on_selection_hotkey(self):
+        logger.info(f"Selection hotkey {self.selection_hotkey} pressed!")
+        self.selection_hotkey_pressed.emit()
+
+    def _on_help_hotkey(self):
+        logger.info(f"Help hotkey {self.help_hotkey} pressed!")
+        self.help_hotkey_pressed.emit()
 
     def stop(self):
         try:

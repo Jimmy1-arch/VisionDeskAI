@@ -17,14 +17,17 @@ logger = setup_logger("LocalAIWorker")
 class LocalAIWorker(QThread):
     finished = Signal(dict)
     text_stream = Signal(str)
+    ui_stream = Signal(str)
     
-    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
+    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, is_selection_query=False, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
         self.question = question
         self.image_path = image_path
         self.audio_bytes = audio_bytes
+        self.is_detailed_mode = is_detailed_mode
+        self.is_selection_query = is_selection_query
         
     def run(self):
         # 1. Check availability
@@ -43,35 +46,46 @@ class LocalAIWorker(QThread):
         scale_x = 1.0
         scale_y = 1.0
         
-        if self.image and self.client.should_use_vision(self.question):
-            orig_w, orig_h = self.image.size
-            max_size = 1024
-            
-            if orig_w > max_size or orig_h > max_size:
-                if orig_w > orig_h:
-                    new_w = max_size
-                    new_h = int((max_size / orig_w) * orig_h)
-                else:
-                    new_h = max_size
-                    new_w = int((max_size / orig_h) * orig_w)
-                
-                scale_x = orig_w / new_w
-                scale_y = orig_h / new_h
-                
-                resized = self.image.resize((new_w, new_h), Image.LANCZOS)
-            else:
+        if self.image and (self.client.should_use_vision(self.question) or self.is_selection_query):
+            if self.is_selection_query:
+                # Selection crops are already scaled optimally by capture/selection.py
                 resized = self.image
+            else:
+                orig_w, orig_h = self.image.size
+                max_size = 1024
+                
+                if orig_w > max_size or orig_h > max_size:
+                    if orig_w > orig_h:
+                        new_w = max_size
+                        new_h = int((max_size / orig_w) * orig_h)
+                    else:
+                        new_h = max_size
+                        new_w = int((max_size / orig_h) * orig_w)
+                    
+                    scale_x = orig_w / new_w
+                    scale_y = orig_h / new_h
+                    
+                    resized = self.image.resize((new_w, new_h), Image.LANCZOS)
+                else:
+                    resized = self.image
                 
             img_byte_arr = io.BytesIO()
-            resized.save(img_byte_arr, format='JPEG', quality=80)
+            resized.save(img_byte_arr, format='JPEG', quality=85 if self.is_selection_query else 80)
             image_bytes = img_byte_arr.getvalue()
-            logger.info(f"Downscaled image from {orig_w}x{orig_h} to {resized.size[0]}x{resized.size[1]} for Local Mode")
+            
+            if not self.is_selection_query:
+                logger.info(f"Downscaled image from {orig_w}x{orig_h} to {resized.size[0]}x{resized.size[1]} for Local Mode")
+            else:
+                logger.info(f"Using selection crop of size {resized.size[0]}x{resized.size[1]}")
 
         # 3. Call Ollama Client
         result = self.client.ask(
             prompt=self.question,
             image_bytes=image_bytes,
-            stream_callback=self.text_stream.emit
+            stream_callback=self.text_stream.emit,
+            ui_stream_callback=self.ui_stream.emit,
+            is_detailed_mode=self.is_detailed_mode,
+            is_selection_query=self.is_selection_query
         )
         
         # 4. Extract coordinates if any
