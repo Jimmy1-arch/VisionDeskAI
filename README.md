@@ -250,7 +250,8 @@ Once the app is running in the background, use these global hotkeys from anywher
 | `Ctrl + Shift + D` | **Draw to Ask** | (Local Mode Only) Draw a freehand loop on your screen to crop an area and ask about it. |
 | `Ctrl + H` | **View History** | Opens the interaction history browser window to view past sessions. |
 | `Ctrl + /` | **Help Guide** | Opens the help guide window to view hotkeys and modes. |
-| `Ctrl + Escape` | **Abort Task** | Instantly stops the current AI process or speech. |
+| `Ctrl + Shift + X` | **Dismiss Bubble** | Immediately dismisses a persistent AI response bubble if one is shown. |
+| `Ctrl + Escape` | **Abort Task** | Instantly stops the current AI process or speech and dismisses the bubble. |
 
 ---
 

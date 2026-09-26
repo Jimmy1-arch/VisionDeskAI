@@ -403,6 +403,14 @@ class AppController(QObject):
         self.help_window = HelpWindow()
         self.help_window.show()
         
+    def on_dismiss_hotkey(self):
+        logger.info("Dismiss hotkey pressed! Hiding bubble.")
+        if self.state == AppState.ANSWERING:
+            self.reset_to_idle()
+        else:
+            self.bubble.hide()
+            self.assistant.show()
+        
     def on_voice_error(self, err: str):
         logger.error(f"Voice input error: {err}")
         self.reset_to_idle()
@@ -775,7 +783,12 @@ class AppController(QObject):
 
     def on_tts_finished(self):
         if self.state == AppState.ANSWERING:
-            QTimer.singleShot(3000, self.auto_reset_if_answering)
+            is_persistent = os.getenv("RESPONSE_BUBBLE_PERSISTENT", "true").lower() == "true"
+            if not is_persistent:
+                # Old behavior: auto-hide after 3 seconds
+                QTimer.singleShot(3000, self.auto_reset_if_answering)
+            else:
+                logger.info("Response bubble persistent mode active. Waiting for explicit dismiss.")
             
     def auto_reset_if_answering(self):
         if self.state == AppState.ANSWERING:
