@@ -30,6 +30,10 @@ class LocalAIWorker(QThread):
         self.is_selection_query = is_selection_query
         
     def run(self):
+        # 1.5 Check for clipboard intent
+        import re
+        self.should_copy_to_clipboard = bool(re.search(r'\bclipboard[a-z]*\b', self.question, re.IGNORECASE))
+        
         # 1. Check availability
         is_avail, err_msg = self.client.check_availability()
         if not is_avail:
@@ -119,6 +123,15 @@ class LocalAIWorker(QThread):
                 
             except Exception as e:
                 logger.error(f"Failed to parse coordinates: {e}")
+                
+        if getattr(self, 'should_copy_to_clipboard', False):
+            try:
+                from ai.clipboard_format import format_for_clipboard
+                formatted = format_for_clipboard(self.question, result["answer"])
+                result["copied_text"] = formatted
+                result["show_clipboard_toast"] = True
+            except Exception as e:
+                logger.error(f"Clipboard formatting failed: {e}")
                 
         result["target_coordinates"] = target_coords
         self.finished.emit(result)

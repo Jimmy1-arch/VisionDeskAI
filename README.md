@@ -180,6 +180,16 @@ VisionDeskAI contains two distinct visual reasoning engines that you can toggle 
   2. Run `ollama pull qwen2.5vl:3b`.
   3. Ensure `OLLAMA_HOST` and `OLLAMA_MODEL` are set in your `.env`.
 
+### 4. 📋 Clipboard Shortcut (Local Mode)
+
+When using **Local Mode**, you can automatically copy the AI's response directly to your system clipboard by simply including the word **"clipboard"** anywhere in your question. This works for both typed text (`Ctrl + Space`) and voice questions (`Ctrl + Q`). 
+
+The response is intelligently formatted as clean text (with Markdown-like lists and without internal coordinates) before being copied.
+
+**Example**:
+* **You ask**: *"How do I make a cup of tea? Put the steps in my clipboard."*
+* **Result**: The AI explains the steps out loud, shows them on the screen, and automatically places a cleanly formatted numbered list directly into your system clipboard, ready to paste. A brief "✓ Copied to clipboard" toast will appear in the speech bubble to confirm.
+
 ---
 
 ## 🚀 Installation & Setup

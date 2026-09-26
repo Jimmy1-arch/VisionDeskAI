@@ -73,7 +73,10 @@ class LocalAIClient:
             system_prompt = (
                 "You are a helpful, precise, and friendly desktop assistant. "
                 "Explain your answers in detail, like a knowledgeable friend breaking things down clearly. "
-                "Be elaborate and provide helpful context, but do not use markdown formatting or symbols because your answer will be read aloud by TTS. "
+                "You must NOT use markdown formatting symbols (no *, **, #, -, _, backticks). "
+                "Never mention or describe your formatting choices (no 'I'll bold this'). "
+                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16' instead of 'sqrt(16)', '5 squared' or '5²' instead of '5^2' or '5**2', '3 times 4' or '3 × 4' instead of '3*4', '1 divided by 2' or '1 ÷ 2' instead of '1/2', 'pi' or 'π' instead of 'PI'). "
+                "Your answer will be read aloud by TTS and shown in a plain text bubble, so it must read completely naturally."
             )
             
             if use_vision:
@@ -119,13 +122,15 @@ class LocalAIClient:
             last_spoken_len = 0
             import re
             
+            from ai.response_cleaner import clean_response
+            
             for chunk in response:
                 content = chunk['message']['content']
                 if content:
                     full_text += content
                     
                     if ui_stream_callback:
-                        ui_stream_callback(full_text.strip())
+                        ui_stream_callback(clean_response(full_text.strip()))
                         
                     if stream_callback:
                         sentences = re.split(r'([.!?\n]+)', full_text)
@@ -138,15 +143,15 @@ class LocalAIClient:
                             # Strip out coordinate markers if they are partially matching so TTS doesn't speak them
                             # It's tricky to strip partial coordinates, but at least we don't speak word-by-word
                             if new_text.strip():
-                                stream_callback(new_text)
+                                stream_callback(clean_response(new_text))
                             last_spoken_len = len(complete_sentences)
                             
             if stream_callback and len(full_text) > last_spoken_len:
                 new_text = full_text[last_spoken_len:]
                 if new_text.strip():
-                    stream_callback(new_text)
+                    stream_callback(clean_response(new_text))
                         
-            return {"answer": full_text.strip(), "is_error": False, "is_task_complete": True}
+            return {"answer": clean_response(full_text.strip()), "is_error": False, "is_task_complete": True}
             
         except Exception as e:
             logger.error(f"Ollama chat error: {e}")

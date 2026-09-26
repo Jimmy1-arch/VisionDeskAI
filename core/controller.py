@@ -654,8 +654,23 @@ class AppController(QObject):
             return
         
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
+        
+        display_text = answer_text
+        copied_text = result.get("copied_text")
+        show_clipboard_toast = result.get("show_clipboard_toast", False)
+        
+        if copied_text:
+            try:
+                pyperclip.copy(copied_text)
+                logger.info("Copied text to clipboard.")
+                if show_clipboard_toast:
+                    display_text += "\n\n✓ Copied to clipboard"
+            except Exception as e:
+                logger.error(f"Failed to copy to clipboard: {e}")
+                if show_clipboard_toast:
+                    display_text += "\n\n❌ Couldn't copy to clipboard"
             
-        self._pending_bubble_text = answer_text
+        self._pending_bubble_text = display_text
         self._pending_target_pos = self.target_pos
         
         self.tts.speak_stream_end()
@@ -665,20 +680,12 @@ class AppController(QObject):
             if spoken_err:
                 self.tts.speak(spoken_err)
                 
-        self.bubble.show_message(answer_text, self.target_pos)
+        self.bubble.show_message(display_text, self.target_pos)
         self.assistant.hide()
         self._pending_bubble_text = None
         
         if answer_text and not is_error:
             self.task_history.append(answer_text)
-            
-        copied_text = result.get("copied_text")
-        if copied_text:
-            try:
-                pyperclip.copy(copied_text)
-                logger.info("Copied text to clipboard.")
-            except Exception as e:
-                logger.error(f"Failed to copy to clipboard: {e}")
             
         if self.is_red_mode:
             logger.info("Red mode active. Bypassing multi-step flow.")
