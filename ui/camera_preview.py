@@ -135,16 +135,16 @@ class CameraPreviewWidget(QWidget):
             painter.setPen(QColor(255, 255, 255))
             font = QFont("Arial", 9, QFont.Weight.Bold)
             painter.setFont(font)
-            painter.drawText(12, 17, "AGENT: ")
+            painter.drawText(12, 17, "ASSISTANT: ")
             
             # Calculate offset for the rest of the text
-            hello_x = 12 + painter.fontMetrics().horizontalAdvance("AGENT: ")
+            hello_x = 12 + painter.fontMetrics().horizontalAdvance("ASSISTANT: ")
             
             # Draw Hello Guys and instruction text in italics
             inst_font = QFont("Arial", 8, QFont.Weight.Normal, True)
             painter.setFont(inst_font)
             painter.drawText(hello_x, 17, "Hello Guys,")
-            painter.drawText(hello_x, 30, "wait for sometime for the agent to capture image")
+            painter.drawText(hello_x, 30, "wait for sometime for the assistant to capture image")
             
             painter.setClipping(False) # Remove clipping for borders
             

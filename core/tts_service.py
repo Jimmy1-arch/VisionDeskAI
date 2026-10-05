@@ -15,14 +15,17 @@ import miniaudio
 import numpy as np
 import aiohttp
 import ssl
+import socket
 from PySide6.QtCore import QObject, Signal
 from utils.logger import setup_logger
 
 # Monkey-patch aiohttp to globally disable SSL verification for edge-tts
 # This fixes "CERTIFICATE_VERIFY_FAILED" caused by self-signed certs (e.g., Zscaler/Firewalls)
+# We also force IPv4 to prevent intermittent "getaddrinfo failed" errors with IPv6.
 _orig_init = aiohttp.TCPConnector.__init__
 def _patched_init(self, *args, **kwargs):
     kwargs['ssl'] = False
+    kwargs['family'] = socket.AF_INET
     _orig_init(self, *args, **kwargs)
 aiohttp.TCPConnector.__init__ = _patched_init
 

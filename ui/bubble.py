@@ -1,61 +1,13 @@
 """
 ui/bubble.py
 
-A floating, styled speech bubble widget that displays the text response from the AI.
+A terminal-style output widget that displays the text response from the AI.
 """
 
-from PySide6.QtWidgets import QWidget, QLabel, QHBoxLayout, QVBoxLayout, QScrollArea
-from PySide6.QtCore import Qt, QObject, Signal, QPointF
-from PySide6.QtGui import QFont, QPainter, QColor, QRadialGradient, QPolygonF
+from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QScrollArea
+from PySide6.QtCore import Qt, QObject, Signal, QTimer
+from PySide6.QtGui import QFont, QGuiApplication
 import pynput
-
-class ArrowWidget(QWidget):
-    def __init__(self, parent=None, is_red_mode=False):
-        super().__init__(parent)
-        self.setFixedSize(40, 40)
-        self.is_red_mode = is_red_mode
-        
-    def set_mode(self, is_red_mode):
-        self.is_red_mode = is_red_mode
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        center = QPointF(20, 20)
-        glow_radius = 18
-        
-        # Draw Glow
-        gradient = QRadialGradient(center, glow_radius)
-        if self.is_red_mode:
-            gradient.setColorAt(0.0, QColor(255, 100, 100, 150))
-            gradient.setColorAt(0.5, QColor(255, 100, 100, 60))
-            gradient.setColorAt(1.0, QColor(255, 100, 100, 0))
-        else:
-            gradient.setColorAt(0.0, QColor(75, 140, 246, 150))
-            gradient.setColorAt(0.5, QColor(75, 140, 246, 60))
-            gradient.setColorAt(1.0, QColor(75, 140, 246, 0))
-            
-        painter.setBrush(gradient)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(center, glow_radius, glow_radius)
-        
-        # Draw pointer triangle pointing RIGHT
-        poly_triangle = QPolygonF([
-            QPointF(14, 13),
-            QPointF(14, 27),
-            QPointF(26, 20),
-        ])
-        
-        if self.is_red_mode:
-            color = QColor("#FF6464")
-        else:
-            color = QColor("#4B8CF6")
-            
-        painter.setBrush(color)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPolygon(poly_triangle)
 
 class BubbleScrollSignals(QObject):
     scroll_requested = Signal(int, int, int)
@@ -77,79 +29,68 @@ class SpeechBubble(QWidget):
         
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(-11)
-        
-        self.arrow = ArrowWidget(self)
-        self.layout.addWidget(self.arrow, alignment=Qt.AlignmentFlag.AlignLeft)
-        
-        self.bottom_layout = QHBoxLayout()
-        self.bottom_layout.setContentsMargins(0, 0, 0, 0)
-        self.bottom_layout.addSpacing(29) # shift bubble to bottom right
+        self.layout.setSpacing(0)
         
         self.text_label = QLabel(self)
         self.text_label.setWordWrap(True)
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        # Wider width, reversing the previous narrow shape
-        self.text_label.setMinimumWidth(300)
-        self.text_label.setMaximumWidth(450)
         
-        font = QFont("Segoe UI", 10)
-        font.setPixelSize(13)
-        font.setWeight(QFont.Weight.Medium)
+        # Monospace font for terminal look
+        font = QFont("Consolas", 10)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setPixelSize(14)
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
         self.text_label.setFont(font)
         
-        # Add scroll area for long responses
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setWidget(self.text_label)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         
-        # Set max height to keep the bubble relatively small vertically
-        self.scroll_area.setMaximumHeight(150)
-        self.scroll_area.setMinimumHeight(40)
+        self.scroll_area.setMaximumHeight(400)
+        self.scroll_area.setMinimumHeight(60)
         
-        self.bottom_layout.addWidget(self.scroll_area)
-        self.bottom_layout.addStretch()
+        self.layout.addWidget(self.scroll_area)
         
-        self.layout.addLayout(self.bottom_layout)
+        # Blinking cursor state
+        self.cursor_visible = True
+        self.cursor_timer = QTimer(self)
+        self.cursor_timer.timeout.connect(self.toggle_cursor)
+        self.cursor_timer.start(500)
+        self.current_formatted_text = ""
         
         self.set_mode(False) # set default mode
-        
         self.hide()
 
     def set_mode(self, is_detailed: bool):
-        self.arrow.set_mode(is_detailed)
-        
-        # Apply the background color and border radius to the ScrollArea so corners stay rounded
-        # Make the inner QLabel transparent
+        # Apply the dark semi-transparent terminal style
         base_style = """
             QScrollArea {
-                background-color: %s;
-                border-radius: 12px;
-                border: none;
+                background-color: rgba(13, 13, 13, 210);
+                border: 1px solid rgba(34, 34, 34, 210);
+                border-radius: 4px;
             }
             QScrollArea > QWidget > QWidget {
                 background: transparent;
             }
             QLabel {
-                color: #FFFFFF;
+                color: #F2F2F2;
                 background-color: transparent;
-                padding: 12px 15px;
+                padding: 12px 16px;
                 border: none;
             }
             QScrollBar:vertical {
                 border: none;
-                background: rgba(0, 0, 0, 0.1);
-                width: 6px;
-                border-radius: 3px;
-                margin: 4px 2px 4px 0px;
+                background: #111111;
+                width: 8px;
+                border-radius: 4px;
+                margin: 0px;
             }
             QScrollBar::handle:vertical {
-                background: rgba(255, 255, 255, 0.5);
+                background: #3A3A3A;
                 min-height: 20px;
-                border-radius: 3px;
+                border-radius: 4px;
             }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
                 height: 0px;
@@ -158,23 +99,80 @@ class SpeechBubble(QWidget):
                 background: none;
             }
         """
-        if is_detailed:
-            self.scroll_area.setStyleSheet(base_style % "#FF6464")
-        else:
-            self.scroll_area.setStyleSheet(base_style % "#4B8CF6")
+        self.scroll_area.setStyleSheet(base_style)
 
-    def show_message(self, text: str, pos):
-        self.text_label.setText(text)
+    def toggle_cursor(self):
+        self.cursor_visible = not self.cursor_visible
+        self.update_label_text()
+
+    def update_label_text(self):
+        if not self.current_formatted_text:
+            return
+            
+        term_html = f'<span style="color: #F2F2F2;">{self.current_formatted_text}</span>'
+        self.text_label.setTextFormat(Qt.TextFormat.RichText)
+        self.text_label.setText(term_html)
+
+    def show_message(self, text: str, pos, question: str = None):
+        import re
+        import html
         
-        # Adjust height based on content or max out at 150
-        doc_height = self.text_label.sizeHint().height()
-        new_height = min(doc_height + 5, 150)
+        escaped_text = html.escape(text)
+        
+        # Dynamically highlight important keywords from the user's question
+        if question:
+            import string
+            stop_words = {"what", "is", "an", "a", "the", "how", "to", "do", "explain", "me", "tell", "about", "why", "who", "when", "where", "can", "you", "i", "my", "in", "on", "at", "for", "with", "by", "of", "and", "or", "but", "it", "its", "are", "was", "were", "be", "been", "being", "have", "has", "had", "this", "that", "these", "those", "does", "did", "will", "would", "should", "could", "please", "give", "show", "some", "any", "all", "which", "there", "their", "from", "as", "if", "then", "than", "so", "because", "while", "not", "no", "yes", "quot", "amp", "lt", "gt"}
+            words = question.split()
+            key_words = set()
+            for w in words:
+                clean_w = w.strip(string.punctuation).lower()
+                if clean_w and clean_w not in stop_words and len(clean_w) > 1 and not clean_w.isdigit():
+                    key_words.add(clean_w)
+            
+            if key_words:
+                escaped_kws = [re.escape(kw) for kw in key_words]
+                # Sort by length descending to match longer phrases first if they existed, though here they are words
+                escaped_kws.sort(key=len, reverse=True) 
+                pattern = r'\b(' + '|'.join(escaped_kws) + r')\b'
+                escaped_text = re.sub(pattern, r'<b style="color: #FFFF00;">\1</b>', escaped_text, flags=re.IGNORECASE)
+
+        formatted_text = escaped_text.replace('\n', '<br>')
+        
+        # Highlight numbered list titles (e.g. "1. Make and Model:") in yellow
+        formatted_text = re.sub(r'(^|<br>)\s*(\d+\.\s+[^:]+[:])', r'\1<b style="color: #FFFF00;">\2</b>', formatted_text)
+        
+        # Highlight quoted words (e.g. "teacher", "student") in yellow
+        formatted_text = re.sub(r'&quot;(.*?)&quot;', r'&quot;<b style="color: #FFFF00;">\1</b>&quot;', formatted_text)
+        
+        # Color important words yellow
+        formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
+        
+        # Prepend question in red if provided
+        if question:
+            escaped_q = html.escape(question)
+            formatted_text = f'<span style="color: #FF5555; font-weight: bold;">{escaped_q}</span><br><br>{formatted_text}'
+            text = f"{question}\n\n{text}" # Update text for bounding rect calculation
+            
+        self.current_formatted_text = formatted_text
+        self.update_label_text()
+        
+        fm = self.text_label.fontMetrics()
+        from PySide6.QtCore import QRect
+        br = fm.boundingRect(QRect(0, 0, 380, 0), Qt.TextWordWrap, text)
+        
+        optimal_width = min(max(br.width() + 40, 100), 400)
+        self.scroll_area.setFixedWidth(optimal_width)
+        
+        doc_height = self.text_label.heightForWidth(optimal_width)
+        if doc_height < 10:
+            doc_height = self.text_label.sizeHint().height()
+            
+        new_height = min(max(doc_height + 26, 40), 200)
         self.scroll_area.setFixedHeight(new_height)
         
         self.adjustSize()
         
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QBoxLayout
         screen = QGuiApplication.screenAt(pos)
         if not screen:
             screen = QGuiApplication.primaryScreen()
@@ -183,34 +181,17 @@ class SpeechBubble(QWidget):
         bubble_w = self.width()
         bubble_h = self.height()
         
-        # Default: Bubble to the right of the target
-        x = pos.x() - 26
-        y = pos.y() - 20
-        is_flipped = False
+        x = pos.x() + 10
+        y = pos.y() + 10
         
         if x + bubble_w > screen_geom.right():
-            is_flipped = True
-            
-        if is_flipped:
-            self.layout.setAlignment(self.arrow, Qt.AlignmentFlag.AlignRight)
-            self.bottom_layout.setDirection(QBoxLayout.Direction.RightToLeft)
-            # ArrowWidget is 40x40. Tip is at x=26 relative to ArrowWidget.
-            # When RightAligned, ArrowWidget left edge is at bubble_w - 40.
-            # Tip is at (bubble_w - 40) + 26 = bubble_w - 14 relative to SpeechBubble.
-            x = pos.x() - bubble_w + 14
-        else:
-            self.layout.setAlignment(self.arrow, Qt.AlignmentFlag.AlignLeft)
-            self.bottom_layout.setDirection(QBoxLayout.Direction.LeftToRight)
-            x = pos.x() - 26
+            x = pos.x() - bubble_w - 10
             
         if y + bubble_h > screen_geom.bottom():
-            y = pos.y() - bubble_h - 20
+            y = pos.y() - bubble_h - 10
             
-        if x < screen_geom.left():
-            x = screen_geom.left() + 10
-            
-        if y < screen_geom.top():
-            y = screen_geom.top() + 10
+        if x < screen_geom.left(): x = screen_geom.left() + 10
+        if y < screen_geom.top(): y = screen_geom.top() + 10
 
         self.move(x, y)
         self.show()
@@ -219,13 +200,11 @@ class SpeechBubble(QWidget):
 
     def on_global_scroll(self, x, y, dx, dy):
         if self.isVisible():
-            # dx and dy might be floats in some environments, cast to int safely
             self.scroll_signals.scroll_requested.emit(int(x), int(y), int(dy))
 
     def handle_global_scroll(self, x, y, dy):
         if hasattr(self, 'scroll_area'):
             bar = self.scroll_area.verticalScrollBar()
-            # dy is usually 1 or -1 for standard scroll, adjust step accordingly
             step = bar.singleStep() * 3
             if dy > 0:
                 bar.setValue(bar.value() - step)

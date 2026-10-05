@@ -576,7 +576,7 @@ class AppController(QObject):
             import re
             clean_text = re.sub(r'\[\d*(?:,\s*\d*)*\]?', '', text).strip()
             self._pending_bubble_text = clean_text
-            self.bubble.show_message(clean_text, getattr(self, 'target_pos', self.assistant.pos()))
+            self.bubble.show_message(clean_text, getattr(self, 'target_pos', self.assistant.pos()), getattr(self, 'current_task', None))
         
     def on_ai_finished(self, result: dict):
         """
@@ -688,7 +688,7 @@ class AppController(QObject):
             if spoken_err:
                 self.tts.speak(spoken_err)
                 
-        self.bubble.show_message(display_text, self.target_pos)
+        self.bubble.show_message(display_text, self.target_pos, getattr(self, 'current_task', None))
         self.assistant.hide()
         self._pending_bubble_text = None
         
