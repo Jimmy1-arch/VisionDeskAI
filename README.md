@@ -190,6 +190,13 @@ The response is intelligently formatted as clean text (with Markdown-like lists 
 * **You ask**: *"How do I make a cup of tea? Put the steps in my clipboard."*
 * **Result**: The AI explains the steps out loud, shows them on the screen, and automatically places a cleanly formatted numbered list directly into your system clipboard, ready to paste. A brief "✓ Copied to clipboard" toast will appear in the speech bubble to confirm.
 
+### 5. 📺 YouTube Video Suggestions (Local Mode)
+
+When using **Local Mode**, Clicky automatically searches YouTube for top video tutorials or explanations related to your question! 
+* It fetches the top two results seamlessly in the background without needing any YouTube API keys.
+* The video thumbnails are dynamically downloaded, converted to base64, and rendered as clickable rich-text images right inside the response bubble.
+* Clicking the thumbnail or the video title instantly opens the video in your default browser.
+
 ---
 
 ## 🚀 Installation & Setup

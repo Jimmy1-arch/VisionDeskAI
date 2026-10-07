@@ -34,6 +34,7 @@ class SpeechBubble(QWidget):
         self.text_label = QLabel(self)
         self.text_label.setWordWrap(True)
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.text_label.setOpenExternalLinks(True)
         
         # Monospace font for terminal look
         font = QFont("Consolas", 10)
@@ -116,9 +117,14 @@ class SpeechBubble(QWidget):
     def show_message(self, text: str, pos, question: str = None):
         import re
         import html
-        
+        yt_tag = "[[YT_SUGGESTIONS_HTML]]"
+        yt_html = ""
+        if yt_tag in text:
+            parts = text.split(yt_tag, 1)
+            text = parts[0]
+            yt_html = parts[1]
+
         escaped_text = html.escape(text)
-        
         # Dynamically highlight important keywords from the user's question
         if question:
             import string
@@ -147,6 +153,8 @@ class SpeechBubble(QWidget):
         
         # Color important words yellow
         formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
+        
+        formatted_text += yt_html
         
         # Prepend question in red if provided
         if question:

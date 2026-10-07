@@ -134,4 +134,47 @@ class LocalAIWorker(QThread):
                 logger.error(f"Clipboard formatting failed: {e}")
                 
         result["target_coordinates"] = target_coords
+        
+        # Fetch youtube suggestions
+        try:
+            import urllib.request
+            import urllib.parse
+            import base64
+            
+            query_encoded = urllib.parse.quote(self.question)
+            req = urllib.request.Request('https://www.youtube.com/results?search_query=' + query_encoded, headers={'User-Agent': 'Mozilla/5.0'})
+            html = urllib.request.urlopen(req, timeout=3).read().decode()
+            
+            match = re.search(r'ytInitialData = ({.*?});</script>', html)
+            if match:
+                data = json.loads(match.group(1))
+                contents = data['contents']['twoColumnSearchResultsRenderer']['primaryContents']['sectionListRenderer']['contents'][0]['itemSectionRenderer']['contents']
+                
+                vid_count = 0
+                yt_html = "<br><br><b style='color: #FF5555;'>Suggested Videos:</b><br>"
+                for item in contents:
+                    if 'videoRenderer' in item:
+                        vid = item['videoRenderer']['videoId']
+                        title = item['videoRenderer']['title']['runs'][0]['text']
+                        
+                        # Download thumbnail and convert to base64
+                        try:
+                            thumb_req = urllib.request.Request(f'https://img.youtube.com/vi/{vid}/mqdefault.jpg', headers={'User-Agent': 'Mozilla/5.0'})
+                            img_data = urllib.request.urlopen(thumb_req, timeout=2).read()
+                            b64_img = base64.b64encode(img_data).decode('utf-8')
+                            img_tag = f'<img src="data:image/jpeg;base64,{b64_img}" width="160" height="90"><br>'
+                        except Exception as e:
+                            logger.error(f"Failed to fetch thumbnail for {vid}: {e}")
+                            img_tag = ""
+                            
+                        yt_html += f'<br><a href="https://www.youtube.com/watch?v={vid}">{img_tag}</a><a href="https://www.youtube.com/watch?v={vid}" style="color: #66B2FF; text-decoration: none;">{title}</a><br>'
+                        vid_count += 1
+                        if vid_count >= 2:
+                            break
+                            
+                if vid_count > 0:
+                    result["answer"] = result["answer"] + "[[YT_SUGGESTIONS_HTML]]" + yt_html
+        except Exception as e:
+            logger.error(f"Failed to fetch YouTube suggestions: {e}")
+
         self.finished.emit(result)
