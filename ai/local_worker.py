@@ -19,7 +19,7 @@ class LocalAIWorker(QThread):
     text_stream = Signal(str)
     ui_stream = Signal(str)
     
-    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, is_selection_query=False, parent=None):
+    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, is_selection_query=False, conversation_history=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
@@ -28,6 +28,7 @@ class LocalAIWorker(QThread):
         self.audio_bytes = audio_bytes
         self.is_detailed_mode = is_detailed_mode
         self.is_selection_query = is_selection_query
+        self.conversation_history = conversation_history or []
         
     def run(self):
         # 1.5 Check for clipboard intent
@@ -89,7 +90,8 @@ class LocalAIWorker(QThread):
             stream_callback=self.text_stream.emit,
             ui_stream_callback=self.ui_stream.emit,
             is_detailed_mode=self.is_detailed_mode,
-            is_selection_query=self.is_selection_query
+            is_selection_query=self.is_selection_query,
+            conversation_history=self.conversation_history
         )
         
         # 4. Extract coordinates if any

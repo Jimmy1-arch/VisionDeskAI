@@ -44,7 +44,7 @@ class AIWorker(QThread):
     finished = Signal(dict)
     text_stream = Signal(str)
     
-    def __init__(self, client, image, question, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, parent=None):
+    def __init__(self, client, image, question, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, conversation_history=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
@@ -55,6 +55,7 @@ class AIWorker(QThread):
         self.previous_instruction = previous_instruction
         self.is_red_mode = is_detailed_mode
         self.active_app = active_app
+        self.conversation_history = conversation_history or []
         
     def run(self):
         if self.image and self.image_path:
@@ -76,7 +77,8 @@ class AIWorker(QThread):
             self.is_red_mode,
             self.active_app,
             audio_bytes=self.audio_bytes,
-            stream_callback=self.text_stream.emit
+            stream_callback=self.text_stream.emit,
+            conversation_history=self.conversation_history
         )
         self.finished.emit(result)
 
@@ -115,6 +117,10 @@ class AppController(QObject):
         self.selection_timer.setSingleShot(True)
         self.selection_timer.timeout.connect(self.clear_selection)
         
+        # Multi-turn conversation state
+        self.conversation_history = []
+        self.is_followup_query = False
+        
         # Initialize UI components
         screen = QGuiApplication.primaryScreen().geometry()
         
@@ -127,6 +133,7 @@ class AppController(QObject):
         self.camera_preview = CameraPreviewWidget()
         
         self.input_box.submitted.connect(self.on_question_submitted)
+        self.bubble.followup_submitted.connect(self.on_followup_submitted)
         
         self.change_state(AppState.IDLE)
         
@@ -196,12 +203,20 @@ class AppController(QObject):
         
     def on_voice_blue_down(self):
         # Barge-in logic: Interrupt current speech if active
+        is_followup = False
         if self.state in (AppState.ANSWERING, AppState.WAITING_USER_ACTION, AppState.PROCESSING):
             if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
                 self.ai_worker.terminate()
                 self.ai_worker.wait()
             self.tts.stop()
-            self.reset_to_idle()
+            # If the user was viewing or listening to an answer, treat voice hotkey as follow-up
+            if self.state == AppState.ANSWERING and bool(self.conversation_history):
+                is_followup = True
+                self.overlay.hide_highlight()
+                self.clear_selection()
+                self.change_state(AppState.IDLE)
+            else:
+                self.reset_to_idle()
             
         if self.state == AppState.LISTENING:
             return
@@ -209,7 +224,8 @@ class AppController(QObject):
         if self.state != AppState.IDLE:
             return
             
-        logger.info(f"Voice hotkey DOWN. Starting VoiceListener (PTT).")
+        self.is_followup_query = is_followup
+        logger.info(f"Voice hotkey DOWN (is_followup={is_followup}). Starting VoiceListener (PTT).")
         
         if hasattr(self.assistant, 'is_red_mode'):
             self.assistant.is_red_mode = self.is_red_mode
@@ -425,12 +441,33 @@ class AppController(QObject):
         new_pos = lerp_point(current_pos, self.target_pos, 0.15)
         self.assistant.move(new_pos)
         
-    def on_question_submitted(self, question: str):
+
+    def on_followup_submitted(self, question: str):
+        logger.info(f"Follow-up question submitted from bubble: {question}")
+        self.on_question_submitted(question, is_followup=True)
+
+    def on_question_submitted(self, question: str, is_followup: bool = False):
         """
         Triggered when a user submits a query (either via text input or voice recording).
         Captures the screen, saves the image, and spawns the AIWorker thread to fetch a response.
         """
-        logger.info(f"Question submitted: {question}")
+        logger.info(f"Question submitted (is_followup={is_followup}): {question}")
+        
+        # Stop any existing worker or TTS to avoid audio overlap
+        if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
+            self.ai_worker.terminate()
+            self.ai_worker.wait()
+        self.tts.stop()
+
+        self.is_followup_query = is_followup
+        
+        if not is_followup:
+            self.conversation_history = []
+        else:
+            if hasattr(self, 'bubble') and self.bubble.isVisible():
+                self.target_pos = self.bubble.pos()
+                self.bubble.show_message("Thinking...", self.target_pos, question)
+
         self.change_state(AppState.PROCESSING)
         
         # Start a new task
@@ -485,6 +522,7 @@ class AppController(QObject):
             "previous_instruction": self.task_history if self.task_history else self.previous_instruction,
             "is_detailed_mode": self.is_red_mode,
             "active_app": active_app,
+            "conversation_history": list(self.conversation_history),
             "parent": self
         }
         if self.app_mode == AppMode.LOCAL:
@@ -499,11 +537,29 @@ class AppController(QObject):
             self.ai_worker.ui_stream.connect(self.on_ui_stream)
         self.ai_worker.start()
 
-    def on_audio_submitted(self, audio_bytes: bytes):
+    def on_audio_submitted(self, audio_bytes: bytes, is_followup: bool = None):
         """
         Triggered when a user submits a voice query and we receive the raw audio bytes.
         """
         logger.info("Audio submitted, sending raw bytes to AIWorker...")
+        # Stop any existing worker or TTS to avoid audio overlap
+        if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
+            self.ai_worker.terminate()
+            self.ai_worker.wait()
+        self.tts.stop()
+
+        if is_followup is not None:
+            self.is_followup_query = is_followup
+        else:
+            is_followup = getattr(self, 'is_followup_query', False)
+
+        if not is_followup:
+            self.conversation_history = []
+        else:
+            if hasattr(self, 'bubble') and self.bubble.isVisible():
+                self.target_pos = self.bubble.pos()
+                self.bubble.show_message("Thinking...", self.target_pos, "Voice Follow-up")
+
         self.change_state(AppState.PROCESSING)
         
         # We don't know the exact text yet because Gemini will transcribe it
@@ -554,6 +610,7 @@ class AppController(QObject):
             "previous_instruction": self.task_history if self.task_history else self.previous_instruction,
             "is_detailed_mode": self.is_red_mode,
             "active_app": active_app,
+            "conversation_history": list(self.conversation_history),
             "parent": self
         }
         if self.app_mode == AppMode.LOCAL:
@@ -642,7 +699,10 @@ class AppController(QObject):
             
         if not self.is_red_mode:
             # Move assistant exactly to the target to point at it
-            self.target_pos = QPoint(x, y)
+            if target_coords and target_coords != [0, 0, 0, 0]:
+                self.target_pos = QPoint(x, y)
+            elif not getattr(self, 'is_followup_query', False):
+                self.target_pos = QPoint(x, y)
         elif self.is_red_mode and target_coords and target_coords != [0, 0, 0, 0]:
             # Point Clicky arrow inside the camera window
             ymin, xmin, ymax, xmax = target_coords
@@ -688,12 +748,20 @@ class AppController(QObject):
             if spoken_err:
                 self.tts.speak(spoken_err)
                 
-        self.bubble.show_message(display_text, self.target_pos, getattr(self, 'current_task', None))
+        self.bubble.show_message(display_text, self.target_pos, getattr(self, 'current_task', None), allow_followup=not is_error)
         self.assistant.hide()
         self._pending_bubble_text = None
         
         if answer_text and not is_error:
             self.task_history.append(answer_text)
+            if hasattr(self, 'current_task') and self.current_task:
+                from ai.response_cleaner import clean_response
+                clean_history_answer = clean_response(answer_text.split("[[YT_SUGGESTIONS_HTML]]")[0].strip())
+                if clean_history_answer:
+                    self.conversation_history.append({"role": "user", "content": self.current_task})
+                    self.conversation_history.append({"role": "assistant", "content": clean_history_answer})
+                    if len(self.conversation_history) > 12:
+                        self.conversation_history = self.conversation_history[-12:]
             
         if self.is_red_mode:
             logger.info("Red mode active. Bypassing multi-step flow.")
@@ -766,6 +834,7 @@ class AppController(QObject):
             previous_instruction=self.task_history if self.task_history else self.previous_instruction,
             is_detailed_mode=self.is_red_mode,
             active_app=active_app,
+            conversation_history=list(self.conversation_history),
             parent=self
         )
         self.ai_worker.finished.connect(self.on_ai_finished)
@@ -808,6 +877,8 @@ class AppController(QObject):
             
         self.current_task = None
         self.previous_instruction = None
+        self.conversation_history = []
+        self.is_followup_query = False
         
         self.overlay.hide_highlight()
         self.bubble.hide()

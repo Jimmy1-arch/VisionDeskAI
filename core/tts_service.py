@@ -321,5 +321,7 @@ class TTSService(QObject):
             logger.error(f"TTS Error: {e}")
         finally:
             self._is_active = False
+            self.volume_changed.emit(0.0)
+            self.finished.emit()
 
 # EOF

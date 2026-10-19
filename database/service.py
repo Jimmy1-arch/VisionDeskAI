@@ -152,3 +152,132 @@ class DatabaseService:
         except Exception as e:
             logger.error(f"Failed to get average response time: {e}")
             return 0
+
+    def _remove_image_file(self, image_path: str):
+        if not image_path:
+            return
+        try:
+            full_path = image_path if os.path.isabs(image_path) else os.path.abspath(image_path)
+            if os.path.exists(full_path):
+                os.remove(full_path)
+        except Exception as e:
+            logger.warning(f"Failed to remove image file '{image_path}': {e}")
+
+    def delete_session(self, session_id: str, delete_images: bool = True) -> tuple[bool, int]:
+        """
+        Permanently delete all interactions belonging to a specific session_id.
+        Optionally deletes referenced image files from disk.
+        Returns (success: bool, deleted_count: int).
+        """
+        if not self.Session:
+            logger.warning("Database not initialized, skipping delete_session")
+            return False, 0
+
+        try:
+            with self.Session() as session:
+                interactions = session.query(Interaction).filter_by(session_id=session_id).all()
+                count = len(interactions)
+                if count == 0:
+                    return True, 0
+
+                image_paths = [ix.image_path for ix in interactions if ix.image_path]
+                session.query(Interaction).filter_by(session_id=session_id).delete(synchronize_session=False)
+                session.commit()
+
+            if delete_images:
+                for img_p in image_paths:
+                    self._remove_image_file(img_p)
+
+            logger.info(f"Successfully deleted session '{session_id}' ({count} interactions).")
+            return True, count
+        except Exception as e:
+            logger.error(f"Failed to delete session '{session_id}': {e}")
+            return False, 0
+
+    def delete_sessions_by_date(self, date_str: str, delete_images: bool = True) -> tuple[bool, int]:
+        """
+        Permanently delete all interactions recorded on a specific date (YYYY-MM-DD).
+        Optionally deletes referenced image files from disk.
+        Returns (success: bool, deleted_count: int).
+        """
+        if not self.Session:
+            logger.warning("Database not initialized, skipping delete_sessions_by_date")
+            return False, 0
+
+        try:
+            start_dt = datetime.strptime(date_str, "%Y-%m-%d")
+            end_dt = start_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+
+            with self.Session() as session:
+                interactions = session.query(Interaction).filter(
+                    Interaction.timestamp >= start_dt,
+                    Interaction.timestamp <= end_dt
+                ).all()
+                count = len(interactions)
+                if count == 0:
+                    return True, 0
+
+                image_paths = [ix.image_path for ix in interactions if ix.image_path]
+                session.query(Interaction).filter(
+                    Interaction.timestamp >= start_dt,
+                    Interaction.timestamp <= end_dt
+                ).delete(synchronize_session=False)
+                session.commit()
+
+            if delete_images:
+                for img_p in image_paths:
+                    self._remove_image_file(img_p)
+
+            logger.info(f"Successfully deleted {count} interactions for date {date_str}.")
+            return True, count
+        except Exception as e:
+            logger.error(f"Failed to delete interactions for date '{date_str}': {e}")
+            return False, 0
+
+    def delete_all_history(self, delete_images: bool = True) -> tuple[bool, int]:
+        """
+        Permanently delete all interaction records entirely from the database.
+        Optionally deletes referenced image files from disk and cleans up orphaned captures.
+        Returns (success: bool, deleted_count: int).
+        """
+        if not self.Session:
+            logger.warning("Database not initialized, skipping delete_all_history")
+            return False, 0
+
+        try:
+            with self.Session() as session:
+                interactions = session.query(Interaction).all()
+                count = len(interactions)
+                image_paths = [ix.image_path for ix in interactions if ix.image_path]
+
+                session.query(Interaction).delete(synchronize_session=False)
+                session.commit()
+
+            # Vacuum SQLite database to reclaim disk space
+            if self.engine and "sqlite" in self.db_url:
+                try:
+                    with self.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                        conn.execute(text("VACUUM"))
+                except Exception as e:
+                    logger.warning(f"Failed to vacuum sqlite db: {e}")
+
+            if delete_images:
+                for img_p in image_paths:
+                    self._remove_image_file(img_p)
+
+                # Also clean up any orphaned capture images in data/images
+                data_images_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "images")
+                if os.path.exists(data_images_dir):
+                    for fname in os.listdir(data_images_dir):
+                        if fname.startswith("img_") and fname.endswith(".png"):
+                            try:
+                                os.remove(os.path.join(data_images_dir, fname))
+                            except Exception:
+                                pass
+
+            logger.info(f"Successfully deleted all {count} interactions entirely from database.")
+            return True, count
+        except Exception as e:
+            logger.error(f"Failed to delete all history: {e}")
+            return False, 0
+

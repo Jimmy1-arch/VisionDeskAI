@@ -197,6 +197,17 @@ When using **Local Mode**, Clicky automatically searches YouTube for top video t
 * The video thumbnails are dynamically downloaded, converted to base64, and rendered as clickable rich-text images right inside the response bubble.
 * Clicking the thumbnail or the video title instantly opens the video in your default browser.
 
+### 6. Inline Follow-Up Chat (Multi-Turn Context)
+
+You can ask follow-up questions within the exact same context directly inside the response bubble!
+* **Ask Option**: At the very bottom of the response bubble, an **`Ask follow-up...`** button is displayed.
+* **Seamless Dark UI**: Clicking the button reveals an inline input field styled identically to the response terminal (Consolas monospace font, dark slate background, and zero distracting blue outlines).
+* **Yellow Send Button**: A high-visibility yellow (`#FFFF00`) send button matching the terminal's highlighted keyword styling lets you submit instantly.
+* **Context Preservation**: Clicky retains the rolling session history (both User questions and Assistant answers) and passes it directly to Ollama (`qwen2.5vl:3b`) or Gemini, allowing you to ask natural follow-ups without repeating context.
+* **Voice Follow-up (Push-to-Talk)**: You can also hold **`Ctrl + Q`** while viewing an answer to speak a follow-up via Push-to-Talk.
+* **Smooth Audio Playback (TTS)**: Follow-up responses are read aloud sentence-by-sentence with real-time text-to-speech audio, cleanly interrupting prior speech.
+* **Keyboard Friendly**: Press `Enter` to submit, or `Esc` to cancel and return to the bubble view at any time.
+
 ---
 
 ## 🚀 Installation & Setup

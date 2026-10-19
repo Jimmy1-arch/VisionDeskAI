@@ -58,7 +58,7 @@ class LocalAIClient:
         vision_keywords = ["screen", "this", "here", "where is", "what's on", "what is on", "error", "summarize"]
         return any(kw in q_lower for kw in vision_keywords)
 
-    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None, ui_stream_callback=None, is_detailed_mode: bool = False, is_selection_query: bool = False) -> dict:
+    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None, ui_stream_callback=None, is_detailed_mode: bool = False, is_selection_query: bool = False, conversation_history: list = None) -> dict:
         """
         Query Ollama. If image_bytes is provided and heuristic passes, send vision request.
         Otherwise, text-only request for lower latency.
@@ -72,22 +72,27 @@ class LocalAIClient:
         else:
             system_prompt = (
                 "You are a helpful, precise, and friendly desktop assistant. "
-                "Explain your answers in detail, like a knowledgeable friend breaking things down clearly. "
+                "Provide clear, accurate, and direct answers aligned specifically with what the user is asking. "
+                "If the user asks for a simple explanation (e.g. for a child, 5-year-old, or beginner), explain simply using vivid everyday analogies without repeating yourself. "
+                "CRITICAL ANTI-REPETITION RULES: "
+                "Never repeat sentences, phrases, or analogies multiple times. "
+                "Do not produce repetitive filler or meta-commentary (never say 'I will explain this simply' or 'I hope this is not repetitive'). Just provide the direct answer. "
+                "For follow-up questions, directly address what the user is asking in the context of previous conversation. Do NOT re-explain or regurgitate previous answers. "
                 "You must NOT use markdown formatting symbols (no *, **, #, -, _, backticks). "
-                "Never mention or describe your formatting choices (no 'I'll bold this'). "
-                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16' instead of 'sqrt(16)', '5 squared' or '5²' instead of '5^2' or '5**2', '3 times 4' or '3 × 4' instead of '3*4', '1 divided by 2' or '1 ÷ 2' instead of '1/2', 'pi' or 'π' instead of 'PI'). "
+                "Never mention or describe your formatting choices. "
+                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16', '5 squared' or '5²', '3 times 4' or '3 × 4', '1 divided by 2' or '1 ÷ 2', 'pi' or 'π'). "
                 "Your answer will be read aloud by TTS and shown in a plain text bubble, so it must read completely naturally."
             )
             
             if use_vision:
                 system_prompt += (
-                    "You can see the user's screen. If the user asks where something is, respond with its exact absolute pixel coordinates "
+                    " You can see the user's screen. If the user asks where something is, respond with its exact absolute pixel coordinates "
                     "in the format [ymin, xmin, ymax, xmax] at the end of your response. Never invent UI that isn't visible. "
                     "Say so if you cannot see something."
                 )
             else:
                 system_prompt += (
-                    "You are answering a general question. You do not have access to the screen for this query."
+                    " You are answering a general question. You do not have access to the screen for this query."
                 )
                 
         # Fast TTFT for selection queries
@@ -95,14 +100,27 @@ class LocalAIClient:
         if is_selection_query:
             num_predict = 150
 
+        from ai.response_cleaner import clean_response
+
         messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt}
+            {"role": "system", "content": system_prompt}
         ]
+        
+        if conversation_history:
+            for turn in conversation_history:
+                raw_content = turn.get("content", "")
+                cleaned_content = clean_response(raw_content) if raw_content else ""
+                if cleaned_content:
+                    messages.append({
+                        "role": turn.get("role", "user"),
+                        "content": cleaned_content
+                    })
+
+        messages.append({"role": "user", "content": prompt})
         
         if use_vision and image_bytes:
             b64_img = base64.b64encode(image_bytes).decode('utf-8')
-            messages[1]["images"] = [b64_img]
+            messages[-1]["images"] = [b64_img]
 
         logger.info(f"Sending request to Ollama (Vision: {use_vision})...")
         try:
@@ -112,7 +130,13 @@ class LocalAIClient:
                 stream=True,
                 keep_alive="30m",
                 options={
-                    "temperature": 0.4,
+                    "temperature": 0.65,
+                    "repeat_penalty": 1.2,
+                    "repeat_last_n": 256,
+                    "top_k": 40,
+                    "top_p": 0.9,
+                    "presence_penalty": 0.5,
+                    "frequency_penalty": 0.5,
                     "num_ctx": 4096,
                     "num_predict": num_predict
                 }
@@ -122,29 +146,56 @@ class LocalAIClient:
             last_spoken_len = 0
             import re
             
-            from ai.response_cleaner import clean_response
-            
             for chunk in response:
-                content = chunk['message']['content']
+                content = chunk['message']['content'] if isinstance(chunk, dict) else getattr(getattr(chunk, 'message', None), 'content', '')
                 if content:
                     full_text += content
                     
+                    # Real-time repetition loop detection
+                    sentences = re.split(r'([.!?\n]+)', full_text)
+                    completed_sentences_list = []
+                    for i in range(0, len(sentences) - 1, 2):
+                        s = (sentences[i] + sentences[i+1]).strip()
+                        if s:
+                            completed_sentences_list.append(s)
+                            
+                    is_loop = False
+                    if len(completed_sentences_list) >= 2:
+                        latest_s = completed_sentences_list[-1]
+                        latest_norm = re.sub(r'[^\w\s]', '', latest_s).lower()
+                        if len(latest_norm) > 12:
+                            prev_norms = [re.sub(r'[^\w\s]', '', x).lower() for x in completed_sentences_list[:-1]]
+                            if latest_norm in prev_norms:
+                                logger.warning(f"Repetition loop detected in stream: '{latest_s[:50]}...'. Terminating generation.")
+                                cut_pos = full_text.rfind(latest_s)
+                                if cut_pos > 0:
+                                    full_text = full_text[:cut_pos].strip()
+                                is_loop = True
+                                
+                    if not is_loop and len(full_text) > 150:
+                        tail = full_text[-250:]
+                        phrase_match = re.search(r'(\b(?:\w+\s+){3,}\w+)(?:\s+\1)', tail, re.IGNORECASE)
+                        if phrase_match:
+                            logger.warning("Repetition phrase loop detected in stream tail. Terminating generation.")
+                            is_loop = True
+                            
+                    cleaned_current = clean_response(full_text.strip())
                     if ui_stream_callback:
-                        ui_stream_callback(clean_response(full_text.strip()))
+                        ui_stream_callback(cleaned_current)
                         
                     if stream_callback:
-                        sentences = re.split(r'([.!?\n]+)', full_text)
                         complete_sentences = ""
-                        for i in range(0, len(sentences) - 1, 2):
-                            complete_sentences += sentences[i] + sentences[i+1]
+                        for s in completed_sentences_list:
+                            complete_sentences += s + " "
                             
                         if len(complete_sentences) > last_spoken_len:
                             new_text = complete_sentences[last_spoken_len:]
-                            # Strip out coordinate markers if they are partially matching so TTS doesn't speak them
-                            # It's tricky to strip partial coordinates, but at least we don't speak word-by-word
                             if new_text.strip():
                                 stream_callback(clean_response(new_text))
                             last_spoken_len = len(complete_sentences)
+                            
+                    if is_loop:
+                        break
                             
             if stream_callback and len(full_text) > last_spoken_len:
                 new_text = full_text[last_spoken_len:]

@@ -42,7 +42,7 @@ class GeminiClient:
         self.client = genai.Client(api_key=api_key)
         self.model_name = ConfigManager.get_api_key("GEMINI_MODEL") or "gemini-3.5-flash"
 
-    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None, audio_bytes: bytes = None, stream_callback=None) -> dict:
+    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None, audio_bytes: bytes = None, stream_callback=None, conversation_history: list = None) -> dict:
         """
         Takes a screenshot (or webcam frame) and a user question, constructs a specialized
         prompt depending on the current mode and history, and fetches a response.
@@ -83,6 +83,13 @@ class GeminiClient:
                     prompt += "- If the screen appears to be loading (e.g. loading spinners, blank pages) OR if the screen hasn't changed at all yet because the page is slow to load, set is_loading to true, is_task_complete to false, and target to null.\n"
                     prompt += "- If they simply haven't done it yet (and it's not loading), warmly and patiently explain what they missed and ask them to try again. Keep it friendly and step-by-step. Do not advance until they get it right.\n"
                     
+                if conversation_history:
+                    prompt += "\n\nCRITICAL CONTEXT: Previous conversation in this session:\n"
+                    for turn in conversation_history:
+                        role_label = "User" if turn.get("role") == "user" else "Assistant"
+                        prompt += f"{role_label}: {turn.get('content')}\n"
+                    prompt += "\nPlease answer the user's latest question directly within the context of the conversation above. CRITICAL: Do NOT repeat previous answers or explanations from the session history. Address the new follow-up question directly, clearly, and without repetition.\n"
+
                 if audio_bytes:
                     prompt += "\nCRITICAL: The user has provided an AUDIO clip of their voice instead of text. Please TRANSCRIBE what they said and put it in the `user_query` field in the JSON response, then answer their question based on the audio and the screenshot."
                 else:

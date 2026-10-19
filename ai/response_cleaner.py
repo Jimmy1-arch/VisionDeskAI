@@ -45,4 +45,37 @@ def clean_response(text: str) -> str:
     # Only replace if both sides are digits
     cleaned = re.sub(r'(\d+)\s*/\s*(\d+)', r'\1 divided by \2', cleaned)
 
+    # 3. Collapse repeating phrase / word-sequence loops (e.g. "phrase A phrase A phrase A")
+    phrase_pattern = re.compile(r'(\b(?:\w+\s+){2,}\w+[.,!?]?)(?:\s+\1)+', re.IGNORECASE)
+    prev = None
+    while prev != cleaned:
+        prev = cleaned
+        cleaned = phrase_pattern.sub(r'\1', cleaned)
+
+    # 4. Deduplicate repeating sentences
+    sentences = re.split(r'(?<=[.!?])\s+', cleaned.strip())
+    seen_sentences = []
+    for s in sentences:
+        s_str = s.strip()
+        if not s_str:
+            continue
+        norm = re.sub(r'[^\w\s]', '', s_str).lower()
+        if not norm:
+            continue
+        if seen_sentences:
+            recent_norms = [re.sub(r'[^\w\s]', '', x).lower() for x in seen_sentences[-4:]]
+            if norm in recent_norms:
+                continue
+            prev_norm = recent_norms[-1]
+            if norm == prev_norm or (len(norm) > 15 and norm in prev_norm) or (len(prev_norm) > 15 and prev_norm in norm):
+                continue
+        seen_sentences.append(s_str)
+
+    # 5. Trim broken trailing fragments cut off mid-sentence
+    if seen_sentences and len(seen_sentences) > 1:
+        last = seen_sentences[-1]
+        if not re.search(r'[.!?][\"\')]*$', last):
+            seen_sentences.pop()
+
+    cleaned = ' '.join(seen_sentences)
     return cleaned.strip()
