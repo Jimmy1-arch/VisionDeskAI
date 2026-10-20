@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QScroll
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QRect
 from PySide6.QtGui import QFont, QGuiApplication, QKeyEvent
 import pynput
+from ui.input_box import ImagePasteLineEdit
 
 class BubbleScrollSignals(QObject):
     scroll_requested = Signal(int, int, int)
@@ -53,7 +54,7 @@ THINKING_DOT_FRAMES = [
 ]
 
 class SpeechBubble(QWidget):
-    followup_submitted = Signal(str)
+    followup_submitted = Signal(str, object)
 
     def __init__(self):
         super().__init__()
@@ -113,7 +114,7 @@ class SpeechBubble(QWidget):
         input_h_layout.setContentsMargins(0, 0, 0, 0)
         input_h_layout.setSpacing(4)
         
-        self.input_field = QLineEdit(self.input_container)
+        self.input_field = ImagePasteLineEdit(self.input_container)
         self.input_field.setFont(font)
         self.input_field.setPlaceholderText("Ask about this... (Enter to send)")
         self.input_field.returnPressed.connect(self.on_submit_followup)
@@ -352,14 +353,32 @@ class SpeechBubble(QWidget):
 
             formatted_text = escaped_text.replace('\n', '<br>')
             
-            # Highlight numbered list titles in yellow
-            formatted_text = re.sub(r'(^|<br>)\s*(\d+\.\s+[^:]+[:])', r'\1<b style="color: #FFFF00;">\2</b>', formatted_text)
+            # Color **markdown bold** words & labels in yellow
+            formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
+            
+            # Format bullet points (•, -, *) with a sleek yellow bullet symbol
+            formatted_text = re.sub(
+                r'(^|<br>)\s*[•\-*]\s+',
+                r'\1&nbsp;&nbsp;<span style="color: #FFFF00; font-size: 14px; font-weight: bold;">&bull;</span>&nbsp;',
+                formatted_text
+            )
+            
+            # Highlight numbered list titles in yellow (e.g., "1. Title:")
+            formatted_text = re.sub(
+                r'(^|<br>)\s*(\d+\.\s+[^:<br>]+[:])',
+                r'\1<b style="color: #FFFF00;">\2</b>',
+                formatted_text
+            )
+            
+            # Highlight unbolded labels (e.g. "Definition:", "Key Features:", "Examples:") after bullets or line breaks
+            formatted_text = re.sub(
+                r'(^|<br>|&bull;&nbsp;)\s*([A-Za-z0-9\s]{2,25}:)',
+                r'\1<b style="color: #FFFF00;">\2</b>',
+                formatted_text
+            )
             
             # Highlight quoted words in yellow
             formatted_text = re.sub(r'&quot;(.*?)&quot;', r'&quot;<b style="color: #FFFF00;">\1</b>&quot;', formatted_text)
-            
-            # Color important words yellow
-            formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
             
             formatted_text += yt_html
             
@@ -389,15 +408,15 @@ class SpeechBubble(QWidget):
             text_w = fm.horizontalAdvance(text) if hasattr(fm, 'horizontalAdvance') else fm.boundingRect(text).width()
             content_w = text_w + 30
         else:
-            br = fm.boundingRect(QRect(0, 0, 380, 0), Qt.TextWordWrap, text)
+            br = fm.boundingRect(QRect(0, 0, 420, 0), Qt.TextWordWrap, text)
             content_w = br.width() + 30
         
         if allow_followup:
-            optimal_width = min(max(content_w, 300), 440)
+            optimal_width = min(max(content_w, 320), 480)
         elif is_thinking:
             optimal_width = min(max(content_w, 155), 440)
         else:
-            optimal_width = min(max(content_w, 120), 440)
+            optimal_width = min(max(content_w, 220 if '\n' in text else 120), 480)
             
         self.scroll_area.setFixedWidth(optimal_width)
         if hasattr(self, 'bottom_bar'):
@@ -407,7 +426,7 @@ class SpeechBubble(QWidget):
         if doc_height < 10:
             doc_height = self.text_label.sizeHint().height()
             
-        new_height = min(max(doc_height + 4, 28), 240)
+        new_height = min(max(doc_height + 6, 28), 340)
         self.scroll_area.setFixedHeight(new_height)
         
         self.adjustSize()
@@ -450,13 +469,20 @@ class SpeechBubble(QWidget):
         self.input_container.hide()
         self.ask_btn.show()
         self.input_field.clear()
+        if hasattr(self.input_field, 'pasted_image'):
+            self.input_field.pasted_image = None
         self.adjustSize()
 
     def on_submit_followup(self):
-        text = self.input_field.text().strip()
-        if text:
-            self.followup_submitted.emit(text)
+        raw_text = self.input_field.text().strip()
+        pasted_img = getattr(self.input_field, 'pasted_image', None)
+        if raw_text or pasted_img:
+            clean_text = raw_text.replace("[Image]", "").strip()
+            if not clean_text and pasted_img:
+                clean_text = "What is this? Explain briefly."
+            self.followup_submitted.emit(clean_text, pasted_img)
             self.input_field.clear()
+            self.input_field.pasted_image = None
             self.hide_input()
 
     def keyPressEvent(self, event: QKeyEvent):

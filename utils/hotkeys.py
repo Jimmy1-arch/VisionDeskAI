@@ -24,8 +24,9 @@ class HotkeyManager(QObject):
     selection_hotkey_pressed = Signal()
     help_hotkey_pressed = Signal()
     dismiss_hotkey_pressed = Signal()
+    qr_share_hotkey_pressed = Signal()
 
-    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+q', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+h', local_mode_hotkey='ctrl+shift+l', selection_hotkey='ctrl+shift+d', help_hotkey='ctrl+/', dismiss_hotkey='ctrl+shift+x'):
+    def __init__(self, text_hotkey='ctrl+space', voice_blue_hotkey='ctrl+q', focus_hotkey='ctrl+shift+space', mode_hotkey='ctrl+shift+c', abort_hotkey='ctrl+escape', history_hotkey='ctrl+h', local_mode_hotkey='ctrl+shift+l', selection_hotkey='ctrl+shift+d', help_hotkey='ctrl+/', dismiss_hotkey='ctrl+shift+x', qr_share_hotkey='ctrl+shift+q'):
         super().__init__()
         self.text_hotkey = text_hotkey
         self.voice_blue_hotkey = voice_blue_hotkey
@@ -37,6 +38,7 @@ class HotkeyManager(QObject):
         self.selection_hotkey = selection_hotkey
         self.help_hotkey = help_hotkey
         self.dismiss_hotkey = dismiss_hotkey
+        self.qr_share_hotkey = qr_share_hotkey
 
     def start(self):
         try:
@@ -50,6 +52,7 @@ class HotkeyManager(QObject):
             keyboard.add_hotkey(self.selection_hotkey, self._on_selection_hotkey)
             keyboard.add_hotkey(self.help_hotkey, self._on_help_hotkey)
             keyboard.add_hotkey(self.dismiss_hotkey, self._on_dismiss_hotkey)
+            keyboard.add_hotkey(self.qr_share_hotkey, self._on_qr_share_hotkey)
             
             # PTT Support
             keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
@@ -67,6 +70,7 @@ class HotkeyManager(QObject):
             logger.info(f"Registered selection hotkey: {self.selection_hotkey}")
             logger.info(f"Registered help hotkey: {self.help_hotkey}")
             logger.info(f"Registered dismiss hotkey: {self.dismiss_hotkey}")
+            logger.info(f"Registered QR share hotkey: {self.qr_share_hotkey}")
         except ImportError as e:
             logger.error("Failed to register hotkey. Are you running as Administrator?")
             raise e
@@ -115,6 +119,10 @@ class HotkeyManager(QObject):
     def _on_dismiss_hotkey(self):
         logger.info(f"Dismiss hotkey {self.dismiss_hotkey} pressed!")
         self.dismiss_hotkey_pressed.emit()
+
+    def _on_qr_share_hotkey(self):
+        logger.info(f"QR Share hotkey {self.qr_share_hotkey} pressed!")
+        self.qr_share_hotkey_pressed.emit()
 
     def stop(self):
         try:

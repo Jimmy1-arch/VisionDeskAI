@@ -19,7 +19,7 @@ class LocalAIWorker(QThread):
     text_stream = Signal(str)
     ui_stream = Signal(str)
     
-    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, is_selection_query=False, conversation_history=None, parent=None):
+    def __init__(self, client: LocalAIClient, image: Image.Image, question: str, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, is_selection_query=False, is_pasted_image=False, conversation_history=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
@@ -28,9 +28,23 @@ class LocalAIWorker(QThread):
         self.audio_bytes = audio_bytes
         self.is_detailed_mode = is_detailed_mode
         self.is_selection_query = is_selection_query
+        self.is_pasted_image = is_pasted_image
         self.conversation_history = conversation_history or []
         
     def run(self):
+        # 0. Save image in background if path provided
+        if self.image and self.image_path:
+            import threading
+            import os
+            img_copy = self.image.copy()
+            def save_img():
+                try:
+                    os.makedirs(os.path.dirname(self.image_path), exist_ok=True)
+                    img_copy.save(self.image_path)
+                except Exception as e:
+                    logger.error(f"Failed to save image in background: {e}")
+            threading.Thread(target=save_img, daemon=True).start()
+
         # 1.5 Check for clipboard intent
         import re
         self.should_copy_to_clipboard = bool(re.search(r'\bclipboard[a-z]*\b', self.question, re.IGNORECASE))
@@ -51,7 +65,7 @@ class LocalAIWorker(QThread):
         scale_x = 1.0
         scale_y = 1.0
         
-        if self.image and (self.client.should_use_vision(self.question) or self.is_selection_query):
+        if self.image and (self.client.should_use_vision(self.question) or self.is_selection_query or self.is_pasted_image):
             if self.is_selection_query:
                 # Selection crops are already scaled optimally by capture/selection.py
                 resized = self.image
@@ -74,11 +88,16 @@ class LocalAIWorker(QThread):
                 else:
                     resized = self.image
                 
+            if resized.mode != "RGB":
+                resized = resized.convert("RGB")
+
             img_byte_arr = io.BytesIO()
-            resized.save(img_byte_arr, format='JPEG', quality=85 if self.is_selection_query else 80)
+            resized.save(img_byte_arr, format='JPEG', quality=85 if (self.is_selection_query or self.is_pasted_image) else 80)
             image_bytes = img_byte_arr.getvalue()
             
-            if not self.is_selection_query:
+            if self.is_pasted_image:
+                logger.info(f"Using pasted image of size {resized.size[0]}x{resized.size[1]} for Local Mode")
+            elif not self.is_selection_query:
                 logger.info(f"Downscaled image from {orig_w}x{orig_h} to {resized.size[0]}x{resized.size[1]} for Local Mode")
             else:
                 logger.info(f"Using selection crop of size {resized.size[0]}x{resized.size[1]}")
@@ -91,6 +110,7 @@ class LocalAIWorker(QThread):
             ui_stream_callback=self.ui_stream.emit,
             is_detailed_mode=self.is_detailed_mode,
             is_selection_query=self.is_selection_query,
+            is_pasted_image=self.is_pasted_image,
             conversation_history=self.conversation_history
         )
         
@@ -100,7 +120,7 @@ class LocalAIWorker(QThread):
         coords_match = re.search(r'\[(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\]', answer)
         target_coords = [0, 0, 0, 0]
         
-        if coords_match:
+        if coords_match and not self.is_pasted_image:
             try:
                 ymin, xmin, ymax, xmax = map(int, coords_match.groups())
                 # Scale up to original capture size
@@ -125,6 +145,10 @@ class LocalAIWorker(QThread):
                 
             except Exception as e:
                 logger.error(f"Failed to parse coordinates: {e}")
+        elif coords_match and self.is_pasted_image:
+            # Clean up coordinates in case local model still output them
+            answer = answer.replace(coords_match.group(0), "").strip()
+            result["answer"] = answer
                 
         if getattr(self, 'should_copy_to_clipboard', False):
             try:

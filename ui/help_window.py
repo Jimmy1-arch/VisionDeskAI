@@ -83,6 +83,11 @@ class HelpWindow(QDialog):
                 <td>Help Guide</td>
                 <td>Opens this help guide.</td>
             </tr>
+            <tr>
+                <td><b>Ctrl + Shift + Q</b></td>
+                <td>QR Share</td>
+                <td>Opens QR Share window. Scan with phone to receive the last AI answer, or send text from your phone to the PC clipboard.</td>
+            </tr>
         </table>
         
         <h3>Modes Overview</h3>

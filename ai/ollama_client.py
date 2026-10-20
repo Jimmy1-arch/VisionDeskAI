@@ -58,33 +58,40 @@ class LocalAIClient:
         vision_keywords = ["screen", "this", "here", "where is", "what's on", "what is on", "error", "summarize"]
         return any(kw in q_lower for kw in vision_keywords)
 
-    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None, ui_stream_callback=None, is_detailed_mode: bool = False, is_selection_query: bool = False, conversation_history: list = None) -> dict:
+    def ask(self, prompt: str, image_bytes: bytes = None, stream_callback=None, ui_stream_callback=None, is_detailed_mode: bool = False, is_selection_query: bool = False, is_pasted_image: bool = False, conversation_history: list = None) -> dict:
         """
         Query Ollama. If image_bytes is provided and heuristic passes, send vision request.
         Otherwise, text-only request for lower latency.
         """
-        use_vision = True if (image_bytes and (is_detailed_mode or is_selection_query)) else (self.should_use_vision(prompt) if image_bytes else False)
+        use_vision = True if (image_bytes and (is_detailed_mode or is_selection_query or is_pasted_image)) else (self.should_use_vision(prompt) if image_bytes else False)
         
         from ai.prompts import LOCAL_SELECTION_SYSTEM_PROMPT
         
         if is_selection_query:
             system_prompt = LOCAL_SELECTION_SYSTEM_PROMPT
-        else:
             system_prompt = (
-                "You are a helpful, precise, and friendly desktop assistant. "
-                "Provide clear, accurate, and direct answers aligned specifically with what the user is asking. "
-                "If the user asks for a simple explanation (e.g. for a child, 5-year-old, or beginner), explain simply using vivid everyday analogies without repeating yourself. "
-                "CRITICAL ANTI-REPETITION RULES: "
-                "Never repeat sentences, phrases, or analogies multiple times. "
-                "Do not produce repetitive filler or meta-commentary (never say 'I will explain this simply' or 'I hope this is not repetitive'). Just provide the direct answer. "
-                "For follow-up questions, directly address what the user is asking in the context of previous conversation. Do NOT re-explain or regurgitate previous answers. "
-                "You must NOT use markdown formatting symbols (no *, **, #, -, _, backticks). "
-                "Never mention or describe your formatting choices. "
-                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16', '5 squared' or '5²', '3 times 4' or '3 × 4', '1 divided by 2' or '1 ÷ 2', 'pi' or 'π'). "
-                "Your answer will be read aloud by TTS and shown in a plain text bubble, so it must read completely naturally."
+                "You are VisionDesk AI, a helpful, precise, and highly structured desktop assistant.\n"
+                "CRITICAL STRUCTURE & LABELLING RULES:\n"
+                "1. NEVER output a single continuous wall-of-text paragraph.\n"
+                "2. ALWAYS structure your explanations point-wise with clear, bold labels for each point.\n"
+                "3. Standard response structure:\n"
+                "   - A crisp 1-sentence direct answer at the beginning.\n"
+                "   - Followed by structured bullet points with bold labels, for example:\n"
+                "     • **Definition:** [Clear, concise definition]\n"
+                "     • **Key Purpose / Functions:** [Main capabilities or role]\n"
+                "     • **How It Works:** [Brief mechanism or steps]\n"
+                "     • **Examples:** [Concrete real-world examples]\n"
+                "4. TECHNICAL TERMS & ACRONYMS: When asked about concepts or acronyms (e.g., 'LLM', 'API', 'CPU'), ALWAYS prioritize and explain the primary computing / AI definition first (e.g., Large Language Model) before any secondary legal or academic meanings.\n"
+                "5. Use bold markdown '**' around labels and keywords (e.g. **Definition:**) so they stand out.\n"
+                "6. Write math using natural readable text (e.g., 'square root of 16' or '√16', '5²').\n"
+                "7. Never repeat sentences, phrases, or analogies. Avoid filler or meta-talk. Just provide the direct structured answer."
             )
             
-            if use_vision:
+            if is_pasted_image:
+                system_prompt += (
+                    " You can see the image provided by the user. Carefully inspect the image and answer the user's question about it."
+                )
+            elif use_vision:
                 system_prompt += (
                     " You can see the user's screen. If the user asks where something is, respond with its exact absolute pixel coordinates "
                     "in the format [ymin, xmin, ymax, xmax] at the end of your response. Never invent UI that isn't visible. "

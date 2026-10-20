@@ -65,6 +65,7 @@ def main():
     hotkey_mgr.selection_hotkey_pressed.connect(controller.on_selection_hotkey)
     hotkey_mgr.help_hotkey_pressed.connect(controller.on_help_hotkey)
     hotkey_mgr.dismiss_hotkey_pressed.connect(controller.on_dismiss_hotkey)
+    hotkey_mgr.qr_share_hotkey_pressed.connect(controller.on_qr_share_hotkey)
     
     # Start listening for global hotkeys in a separate thread
     try:

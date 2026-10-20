@@ -6,6 +6,7 @@ Manages Text-To-Speech (TTS) playback using pyttsx3 in a background thread so th
 
 import asyncio
 import io
+import re
 import threading
 import time
 import random
@@ -131,10 +132,10 @@ class TTSService(QObject):
             
             async def producer():
                 for sentence in sentences:
-                    if not self._is_active:
-                        break
-                        
-                    communicate = edge_tts.Communicate(sentence, voice, rate="+15%")
+                    clean_tts = re.sub(r'[\*\#\_•\-\`]', '', sentence).strip()
+                    if not clean_tts:
+                        continue
+                    communicate = edge_tts.Communicate(clean_tts, voice, rate="+15%")
                     audio_data = b""
                     
                     try:
@@ -245,10 +246,14 @@ class TTSService(QObject):
                         await audio_queue.put(None)
                         break
                         
+                    clean_tts = re.sub(r'[\*\#\_•\-\`]', '', sentence).strip()
+                    if not clean_tts:
+                        continue
+                        
                     audio_data = b""
                     retries = 3
                     for attempt in range(retries):
-                        communicate = edge_tts.Communicate(sentence, voice, rate="+15%")
+                        communicate = edge_tts.Communicate(clean_tts, voice, rate="+15%")
                         try:
                             async for chunk in communicate.stream():
                                 if not self._is_active:

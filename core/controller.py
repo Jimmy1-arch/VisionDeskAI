@@ -13,6 +13,7 @@ from ui.bubble import SpeechBubble
 from ui.input_box import InputBox
 from ui.history_window import HistoryWindow
 from ui.help_window import HelpWindow
+from ui.qr_share_window import QRShareWindow
 from core.voice_listener import VoiceListener
 from core.tts_service import TTSService
 from animation.cursor_follow import CursorTracker
@@ -131,8 +132,10 @@ class AppController(QObject):
         self.bubble = SpeechBubble()
         self.input_box = InputBox()
         self.camera_preview = CameraPreviewWidget()
+        self.qr_share_window = QRShareWindow()
+        self.qr_share_window.text_received.connect(self._on_qr_text_received)
         
-        self.input_box.submitted.connect(self.on_question_submitted)
+        self.input_box.submitted.connect(self.on_input_box_submitted)
         self.bubble.followup_submitted.connect(self.on_followup_submitted)
         
         self.change_state(AppState.IDLE)
@@ -426,6 +429,33 @@ class AppController(QObject):
         else:
             self.bubble.hide()
             self.assistant.show()
+
+    def on_qr_share_hotkey(self):
+        """
+        Ctrl+Shift+Q: Open the QR share window.
+        - If the last AI answer is available, pre-loads it for sharing (Mode A).
+        - Otherwise opens in receive mode so the phone can send text to PC (Mode B).
+        """
+        logger.info("QR Share hotkey pressed.")
+        pos = self.target_pos if hasattr(self, 'target_pos') else self.assistant.pos()
+
+        # Try to share the last AI answer if there is one
+        last_answer = getattr(self, '_last_answer_text', None)
+        if last_answer:
+            self.qr_share_window.show_share(last_answer, pos)
+        else:
+            self.qr_share_window.show_receive(pos)
+
+    def _on_qr_text_received(self, text: str):
+        """
+        Called when the phone sends text back via the QR form.
+        Copies to clipboard and optionally pastes into the input box.
+        """
+        try:
+            pyperclip.copy(text)
+        except Exception:
+            QGuiApplication.clipboard().setText(text)
+        logger.info(f"QR text received and copied to clipboard: {text[:60]}")
         
     def on_voice_error(self, err: str):
         logger.error(f"Voice input error: {err}")
@@ -442,16 +472,19 @@ class AppController(QObject):
         self.assistant.move(new_pos)
         
 
-    def on_followup_submitted(self, question: str):
-        logger.info(f"Follow-up question submitted from bubble: {question}")
-        self.on_question_submitted(question, is_followup=True)
+    def on_input_box_submitted(self, question: str, pasted_image = None):
+        self.on_question_submitted(question, is_followup=False, pasted_image=pasted_image)
 
-    def on_question_submitted(self, question: str, is_followup: bool = False):
+    def on_followup_submitted(self, question: str, pasted_image = None):
+        logger.info(f"Follow-up question submitted from bubble: {question}")
+        self.on_question_submitted(question, is_followup=True, pasted_image=pasted_image)
+
+    def on_question_submitted(self, question: str, is_followup: bool = False, pasted_image = None):
         """
         Triggered when a user submits a query (either via text input or voice recording).
         Captures the screen, saves the image, and spawns the AIWorker thread to fetch a response.
         """
-        logger.info(f"Question submitted (is_followup={is_followup}): {question}")
+        logger.info(f"Question submitted (is_followup={is_followup}, has_pasted_image={bool(pasted_image)}): {question}")
         
         # Stop any existing worker or TTS to avoid audio overlap
         if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
@@ -478,8 +511,12 @@ class AppController(QObject):
         self.current_interaction_type = InteractionType.CAMERA if getattr(self, 'is_red_mode', False) else (InteractionType.VOICE if getattr(self, 'is_voice_mode', False) else InteractionType.TEXT)
         self.current_image_path = None
         
-        # Capture screen or webcam
-        if getattr(self, 'is_red_mode', False):
+        # Use pasted image, capture screen, or webcam
+        if pasted_image:
+            image = pasted_image
+            active_app = None
+            self.current_monitor = None
+        elif getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
             active_app = None
             self.current_monitor = None
@@ -502,7 +539,7 @@ class AppController(QObject):
             self.current_image_path = filepath
             
         is_selection = False
-        if self.app_mode == AppMode.LOCAL and self.active_selection_crop:
+        if self.app_mode == AppMode.LOCAL and self.active_selection_crop and not pasted_image:
             image = self.active_selection_crop
             is_selection = True
             if not question.strip():
@@ -527,6 +564,7 @@ class AppController(QObject):
         }
         if self.app_mode == AppMode.LOCAL:
             kwargs["is_selection_query"] = is_selection
+            kwargs["is_pasted_image"] = bool(pasted_image)
             
         self.ai_worker = WorkerClass(**kwargs)
         
@@ -646,6 +684,7 @@ class AppController(QObject):
         
         response_time_ms = int((time.time() - getattr(self, 'current_query_start', time.time())) * 1000)
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
+        self._last_answer_text = answer_text  # store for QR share
         
         user_query = result.get("user_query")
         if user_query and self.current_task == "[Voice Query]":
