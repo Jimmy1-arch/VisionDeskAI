@@ -472,19 +472,19 @@ class AppController(QObject):
         self.assistant.move(new_pos)
         
 
-    def on_input_box_submitted(self, question: str, pasted_image = None):
-        self.on_question_submitted(question, is_followup=False, pasted_image=pasted_image)
+    def on_input_box_submitted(self, question: str, pasted_image = None, pasted_document = None):
+        self.on_question_submitted(question, is_followup=False, pasted_image=pasted_image, pasted_document=pasted_document)
 
-    def on_followup_submitted(self, question: str, pasted_image = None):
-        logger.info(f"Follow-up question submitted from bubble: {question}")
-        self.on_question_submitted(question, is_followup=True, pasted_image=pasted_image)
+    def on_followup_submitted(self, question: str, pasted_image = None, pasted_document = None):
+        logger.info(f"Follow-up question submitted from bubble: {question} (has_doc={bool(pasted_document)})")
+        self.on_question_submitted(question, is_followup=True, pasted_image=pasted_image, pasted_document=pasted_document)
 
-    def on_question_submitted(self, question: str, is_followup: bool = False, pasted_image = None):
+    def on_question_submitted(self, question: str, is_followup: bool = False, pasted_image = None, pasted_document = None):
         """
-        Triggered when a user submits a query (either via text input or voice recording).
-        Captures the screen, saves the image, and spawns the AIWorker thread to fetch a response.
+        Triggered when a user submits a query (via text input, voice recording, or document upload).
+        Captures the screen, performs document RAG if a document was uploaded, and spawns AIWorker.
         """
-        logger.info(f"Question submitted (is_followup={is_followup}, has_pasted_image={bool(pasted_image)}): {question}")
+        logger.info(f"Question submitted (is_followup={is_followup}, has_pasted_image={bool(pasted_image)}, has_pasted_doc={bool(pasted_document)}): {question}")
         
         # Stop any existing worker or TTS to avoid audio overlap
         if hasattr(self, 'ai_worker') and self.ai_worker.isRunning():
@@ -494,9 +494,16 @@ class AppController(QObject):
 
         self.is_followup_query = is_followup
         
-        if not is_followup:
+        # Track active document for follow-up questions
+        if pasted_document:
+            self.current_document = pasted_document
+        elif is_followup and getattr(self, 'current_document', None):
+            pasted_document = self.current_document
+        elif not is_followup:
+            self.current_document = None
             self.conversation_history = []
-        else:
+
+        if is_followup:
             if hasattr(self, 'bubble') and self.bubble.isVisible():
                 self.target_pos = self.bubble.pos()
                 self.bubble.show_message("Thinking...", self.target_pos, question)
@@ -511,10 +518,34 @@ class AppController(QObject):
         self.current_interaction_type = InteractionType.CAMERA if getattr(self, 'is_red_mode', False) else (InteractionType.VOICE if getattr(self, 'is_voice_mode', False) else InteractionType.TEXT)
         self.current_image_path = None
         
-        # Use pasted image, capture screen, or webcam
+        # Check if this query involves an uploaded document
+        effective_question = question
+        if pasted_document and os.path.exists(pasted_document):
+            try:
+                from ai.document_rag import rag_engine
+                doc_context = rag_engine.query(pasted_document, question)
+                if doc_context:
+                    effective_question = (
+                        f"{doc_context}\n\n"
+                        f"User Question about '{os.path.basename(pasted_document)}': {question}\n\n"
+                        "CRITICAL INSTRUCTIONS FOR DOCUMENT ANSWERING:\n"
+                        "1. Answer the user's question directly, accurately, and thoroughly using the document excerpts above.\n"
+                        "2. Structure your response cleanly with separate paragraphs and bullet points if appropriate.\n"
+                        "3. MANDATORY PAGE CITATION: You MUST explicitly specify the EXACT page number(s) (e.g., 'Page 3', 'Page 5', or '[Page 2]') for every key point, answer, or quote so the user has an exact reference.\n"
+                        "4. If the requested information is not in the document excerpts, state that clearly."
+                    )
+            except Exception as e:
+                logger.error(f"Error querying document RAG: {e}")
+
+        # Use pasted image, document query, capture screen, or webcam
         if pasted_image:
             image = pasted_image
             active_app = None
+            self.current_monitor = None
+        elif pasted_document:
+            # Document analysis does not require capturing the user's screen
+            image = None
+            active_app = f"Document: {os.path.basename(pasted_document)}"
             self.current_monitor = None
         elif getattr(self, 'is_red_mode', False):
             image = self.camera_preview.get_current_frame()
@@ -539,7 +570,7 @@ class AppController(QObject):
             self.current_image_path = filepath
             
         is_selection = False
-        if self.app_mode == AppMode.LOCAL and self.active_selection_crop and not pasted_image:
+        if self.app_mode == AppMode.LOCAL and self.active_selection_crop and not pasted_image and not pasted_document:
             image = self.active_selection_crop
             is_selection = True
             if not question.strip():
@@ -553,7 +584,7 @@ class AppController(QObject):
         kwargs = {
             "client": client,
             "image": image,
-            "question": question,
+            "question": effective_question,
             "image_path": self.current_image_path,
             "current_task": self.current_task,
             "previous_instruction": self.task_history if self.task_history else self.previous_instruction,
@@ -761,8 +792,17 @@ class AppController(QObject):
             return
         
         answer_text = result.get("answer", "I couldn't find an answer.").strip()
+        spoken_text = result.get("spoken_explanation", "").strip()
         
-        display_text = answer_text
+        target_coords = result.get("target_coordinates")
+        has_target = target_coords and target_coords != [0, 0, 0, 0]
+        
+        # If there is no specific UI element targeted on screen (e.g. general question, explanation, recap),
+        # use the full detailed and structured spoken_explanation if it's richer than answer_text
+        if not has_target and spoken_text and len(spoken_text) > len(answer_text):
+            display_text = spoken_text
+        else:
+            display_text = answer_text
         copied_text = result.get("copied_text")
         show_clipboard_toast = result.get("show_clipboard_toast", False)
         

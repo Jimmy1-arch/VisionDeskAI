@@ -54,8 +54,9 @@ class GeminiClient:
         for attempt in range(max_retries):
             try:
                 logger.info(f"Sending question to Gemini: '{question}' (Attempt {attempt + 1})")
-                # Resize image to 1024x1024 to speed up API response while maintaining accuracy
-                image.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+                # Resize image to 1024x1024 if present to speed up API response while maintaining accuracy
+                if image:
+                    image.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
                 
                 prompt = f"{SYSTEM_PROMPT}\n\n"
                 
@@ -95,7 +96,9 @@ class GeminiClient:
                 else:
                     prompt += f"\nUser Question/Task: {question}"
                 
-                req_contents = [prompt, image]
+                req_contents = [prompt]
+                if image:
+                    req_contents.append(image)
                 if audio_bytes:
                     req_contents.append(types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"))
                 
@@ -112,6 +115,7 @@ class GeminiClient:
                 last_spoken_len = 0
                 import re
                 
+                from core.tts_service import smart_split_sentences
                 for chunk in response_stream:
                     if chunk.text:
                         full_text += chunk.text
@@ -119,16 +123,15 @@ class GeminiClient:
                             match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
                             if match:
                                 current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
-                                sentences = re.split(r'([.!?\n]+)', current_spoken)
-                                complete_sentences = ""
-                                for i in range(0, len(sentences) - 1, 2):
-                                    complete_sentences += sentences[i] + sentences[i+1]
-                                    
-                                if len(complete_sentences) > last_spoken_len:
-                                    new_text = complete_sentences[last_spoken_len:]
-                                    if new_text.strip():
-                                        stream_callback(new_text)
-                                    last_spoken_len = len(complete_sentences)
+                                sentences = smart_split_sentences(current_spoken)
+                                if len(sentences) > 1:
+                                    # Speak completed sentences without adding trailing spaces after periods
+                                    complete_sentences = "".join(sentences[:-1])
+                                    if len(complete_sentences) > last_spoken_len:
+                                        new_text = complete_sentences[last_spoken_len:]
+                                        if new_text.strip():
+                                            stream_callback(re.sub(r'\.\s+', '.', new_text))
+                                        last_spoken_len = len(complete_sentences)
                                     
                 if stream_callback:
                     match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
@@ -137,7 +140,7 @@ class GeminiClient:
                         if len(current_spoken) > last_spoken_len:
                             new_text = current_spoken[last_spoken_len:]
                             if new_text.strip():
-                                stream_callback(new_text)
+                                stream_callback(re.sub(r'\.\s+', '.', new_text))
                 
                 return parse_ai_response(full_text)
             except Exception as e:

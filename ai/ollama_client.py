@@ -69,22 +69,22 @@ class LocalAIClient:
         
         if is_selection_query:
             system_prompt = LOCAL_SELECTION_SYSTEM_PROMPT
+        else:
             system_prompt = (
-                "You are VisionDesk AI, a helpful, precise, and highly structured desktop assistant.\n"
-                "CRITICAL STRUCTURE & LABELLING RULES:\n"
-                "1. NEVER output a single continuous wall-of-text paragraph.\n"
-                "2. ALWAYS structure your explanations point-wise with clear, bold labels for each point.\n"
-                "3. Standard response structure:\n"
-                "   - A crisp 1-sentence direct answer at the beginning.\n"
-                "   - Followed by structured bullet points with bold labels, for example:\n"
-                "     • **Definition:** [Clear, concise definition]\n"
-                "     • **Key Purpose / Functions:** [Main capabilities or role]\n"
-                "     • **How It Works:** [Brief mechanism or steps]\n"
-                "     • **Examples:** [Concrete real-world examples]\n"
-                "4. TECHNICAL TERMS & ACRONYMS: When asked about concepts or acronyms (e.g., 'LLM', 'API', 'CPU'), ALWAYS prioritize and explain the primary computing / AI definition first (e.g., Large Language Model) before any secondary legal or academic meanings.\n"
-                "5. Use bold markdown '**' around labels and keywords (e.g. **Definition:**) so they stand out.\n"
-                "6. Write math using natural readable text (e.g., 'square root of 16' or '√16', '5²').\n"
-                "7. Never repeat sentences, phrases, or analogies. Avoid filler or meta-talk. Just provide the direct structured answer."
+                "You are a helpful, precise, and friendly desktop assistant. "
+                "Provide clear, accurate, and direct answers aligned specifically with what the user is asking. "
+                "Structure your response with separate paragraphs (separated by blank lines) for distinct concepts or thoughts. "
+                "Use bullet points (• or -) or numbered points (1., 2.) when explaining multiple steps or listing items. "
+                "Do not put spaces after periods (e.g. 'concept one.Concept two.') so the voice synthesizer speaks smoothly without pauses. "
+                "Highlight key concepts, terms, and titles using **bold**. "
+                "If the user asks for a simple explanation (e.g. for a child, 5-year-old, or beginner), explain simply using vivid everyday analogies without repeating yourself. "
+                "CRITICAL ANTI-REPETITION RULES: "
+                "Never repeat sentences, phrases, or analogies multiple times. "
+                "Do not produce repetitive filler or meta-commentary. Just provide the direct answer. "
+                "For follow-up questions, directly address what the user is asking in the context of previous conversation. Do NOT re-explain or regurgitate previous answers. "
+                "Never mention or describe your formatting choices. "
+                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16', '5 squared' or '5²', '3 times 4' or '3 × 4', '1 divided by 2' or '1 ÷ 2', 'pi' or 'π'). "
+                "Your answer will be read aloud by TTS and shown in a formatted text bubble, so it must read completely naturally."
             )
             
             if is_pasted_image:
@@ -158,13 +158,9 @@ class LocalAIClient:
                 if content:
                     full_text += content
                     
-                    # Real-time repetition loop detection
-                    sentences = re.split(r'([.!?\n]+)', full_text)
-                    completed_sentences_list = []
-                    for i in range(0, len(sentences) - 1, 2):
-                        s = (sentences[i] + sentences[i+1]).strip()
-                        if s:
-                            completed_sentences_list.append(s)
+                    # Real-time repetition loop detection using smart sentence splitting
+                    from core.tts_service import smart_split_sentences
+                    completed_sentences_list = smart_split_sentences(full_text)
                             
                     is_loop = False
                     if len(completed_sentences_list) >= 2:
@@ -190,15 +186,14 @@ class LocalAIClient:
                     if ui_stream_callback:
                         ui_stream_callback(cleaned_current)
                         
-                    if stream_callback:
-                        complete_sentences = ""
-                        for s in completed_sentences_list:
-                            complete_sentences += s + " "
+                    if stream_callback and len(completed_sentences_list) > 1:
+                        # Only speak completed sentences (all except the currently forming sentence at end)
+                        complete_sentences = "".join(completed_sentences_list[:-1])
                             
                         if len(complete_sentences) > last_spoken_len:
                             new_text = complete_sentences[last_spoken_len:]
                             if new_text.strip():
-                                stream_callback(clean_response(new_text))
+                                stream_callback(re.sub(r'\.\s+', '.', clean_response(new_text)))
                             last_spoken_len = len(complete_sentences)
                             
                     if is_loop:
@@ -207,7 +202,7 @@ class LocalAIClient:
             if stream_callback and len(full_text) > last_spoken_len:
                 new_text = full_text[last_spoken_len:]
                 if new_text.strip():
-                    stream_callback(clean_response(new_text))
+                    stream_callback(re.sub(r'\.\s+', '.', clean_response(new_text)))
                         
             return {"answer": clean_response(full_text.strip()), "is_error": False, "is_task_complete": True}
             

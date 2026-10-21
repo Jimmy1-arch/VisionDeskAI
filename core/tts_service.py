@@ -1,22 +1,22 @@
 """
 core/tts_service.py
 
-Manages Text-To-Speech (TTS) playback using pyttsx3 in a background thread so the UI remains responsive.
+Manages Text-To-Speech (TTS) playback using edge-tts with gapless hardware audio queueing
+via pygame.mixer.Channel to eliminate breaks, gaps, and audio stuttering.
+Supports instant, glitch-free barge-in interruption.
 """
 
 import asyncio
 import io
-import re
 import threading
 import time
-import random
+import re
+import socket
+import numpy as np
+import miniaudio
 import pygame
 import edge_tts
-import miniaudio
-import numpy as np
 import aiohttp
-import ssl
-import socket
 from PySide6.QtCore import QObject, Signal
 from utils.logger import setup_logger
 
@@ -32,6 +32,72 @@ aiohttp.TCPConnector.__init__ = _patched_init
 
 logger = setup_logger("TTSService")
 
+def prepare_text_for_voice(text: str) -> str:
+    """
+    Cleans and prepares text for edge-tts:
+    - Removes space after periods (e.g. '. ' -> '.') to eliminate voice pauses and breaks.
+    - Strips markdown asterisks, headings, and bullet symbols that shouldn't be read.
+    """
+    if not text:
+        return ""
+    t = text
+    # Strip markdown bold/italics
+    t = re.sub(r'\*+', '', t)
+    # Strip markdown headings
+    t = re.sub(r'(?m)^#{1,6}\s+', '', t)
+    # Strip bullet points at line beginnings
+    t = re.sub(r'(?m)^\s*[•\-\*]\s*', '', t)
+    # Remove space after periods to prevent edge-tts from inserting an unnatural pause/break
+    t = re.sub(r'\.\s+', '.', t)
+    return t.strip()
+
+
+# Smart sentence splitter that protects abbreviations, decimals, and numbered lists
+def smart_split_sentences(text: str) -> list[str]:
+    if not text or not text.strip():
+        return []
+    t = text.strip()
+    
+    # 1. Protect decimals (e.g., 3.14 -> 3<DOT>14)
+    t = re.sub(r'(\d+)\.(\d+)', r'\1<DOT>\2', t)
+    
+    # 2. Protect numbered lists (e.g., '1. ' or '1.' -> '1: ')
+    t = re.sub(r'(\b\d+)\.\s*', r'\1: ', t)
+    
+    # 3. Protect common abbreviations
+    for abbr in ['e.g.', 'i.e.', 'vs.', 'etc.', 'Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.']:
+        t = t.replace(abbr, abbr.replace('.', '<DOT>'))
+    
+    # 4. Split on sentence terminals followed by space, newline, or capital letter
+    raw_parts = re.split(r'([.!?\n]+\s*)', t)
+    sentences = []
+    curr = ""
+    for p in raw_parts:
+        curr += p
+        if re.search(r'[.!?\n]+', curr):
+            cleaned = curr.replace('<DOT>', '.').strip()
+            if cleaned:
+                sentences.append(cleaned)
+            curr = ""
+    if curr.strip():
+        cleaned = curr.replace('<DOT>', '.').strip()
+        if cleaned:
+            sentences.append(cleaned)
+            
+    # Combine tiny fragments (< 3 words) with the previous or next sentence
+    merged = []
+    for s in sentences:
+        words = s.split()
+        if merged and len(words) < 3 and not re.search(r'[.!?]$', merged[-1]):
+            merged[-1] += "." + s.lstrip('. ')
+        elif merged and len(merged[-1].split()) < 3:
+            merged[-1] += "." + s.lstrip('. ')
+        else:
+            merged.append(s)
+            
+    return merged if merged else [text.strip()]
+
+
 class TTSService(QObject):
     volume_changed = Signal(float)
     finished = Signal()
@@ -39,11 +105,24 @@ class TTSService(QObject):
 
     def __init__(self):
         super().__init__()
-        pygame.mixer.init()
+        # Initialize pygame mixer with native Edge-TTS sample rate (24000Hz) and stable buffer
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.quit()
+        except Exception:
+            pass
+        try:
+            pygame.mixer.init(frequency=24000, size=-16, channels=2, buffer=2048)
+        except Exception as e:
+            logger.warning(f"Failed to init mixer with 24000Hz, falling back to default: {e}")
+            pygame.mixer.init()
+
+        self._channel = pygame.mixer.Channel(0)
         self._current_task = None
-        self._simulating = False
+        self._is_active = False
         self._rms_values = []
-        
+        self._rms_index = 0
+
         # Dedicated event loop for async TTS network requests
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._start_loop, daemon=True)
@@ -56,277 +135,241 @@ class TTSService(QObject):
     def speak(self, text: str, voice: str = "en-US-AvaMultilingualNeural"):
         """
         Synthesize text and play it completely in-memory using edge-tts.
-        Instantly stops any currently playing audio (barge-in).
+        Plays as a single continuous, unbroken audio track.
         """
         self.stop()
-        if not text.strip():
+        clean_text = prepare_text_for_voice(text)
+        if not clean_text:
             self.finished.emit()
             return
-            
-        import re
-        if re.search(r'[\u0D00-\u0D7F]', text):
+
+        if re.search(r'[\u0D00-\u0D7F]', clean_text):
             voice = "ml-IN-SobhanaNeural"
-            
-        logger.info(f"Speaking (Voice: {voice}): '{text[:50]}...'")
-        self._current_task = asyncio.run_coroutine_threadsafe(self._speak_coro(text, voice), self._loop)
+
+        logger.info(f"Speaking (Voice: {voice}): '{clean_text[:50]}...'")
+        self._is_active = True
+        self._current_task = asyncio.run_coroutine_threadsafe(
+            self._speak_continuous_coro(clean_text, voice), self._loop
+        )
 
     def stop(self):
-        """Immediately interrupt playback and cancel any active TTS request."""
+        """Immediately interrupt playback (barge-in) and cancel active synthesis."""
         self._is_active = False
-        if pygame.mixer.music.get_busy():
-            pygame.mixer.music.stop()
-            
+        if self._channel.get_busy():
+            self._channel.stop()
+
         if self._current_task and not self._current_task.done():
             self._current_task.cancel()
             self._current_task = None
-            
+
         self.volume_changed.emit(0.0)
 
     def is_speaking(self):
-        return self._is_active
+        return self._is_active and self._channel.get_busy()
 
-    def _split_sentences(self, text: str):
-        import re
-        parts = re.split(r'([.!?\n]+)', text)
-        sentences = []
-        for i in range(0, len(parts) - 1, 2):
-            sentence = (parts[i] + parts[i+1]).strip()
-            if sentence:
-                sentences.append(sentence)
-        if len(parts) % 2 != 0 and parts[-1].strip():
-            sentences.append(parts[-1].strip())
-        return sentences if sentences else [text]
+    # ─────────────────── Full Text (Continuous Mode) ───────────────────
 
-    def _simulate_volume(self):
-        """Sync RMS volume changes with the UI waveform animation while speaking."""
-        while self._is_active:
-            if pygame.mixer.music.get_busy() and self._rms_values:
-                pos_ms = pygame.mixer.music.get_pos()
-                if pos_ms >= 0:
-                    # Each RMS window is 50ms (0.05 seconds)
-                    index = pos_ms // 50
-                    if index < len(self._rms_values):
-                        vol = self._rms_values[index]
-                    else:
-                        vol = 0.0
-                else:
-                    vol = 0.0
-            else:
-                vol = 0.0
-            self.volume_changed.emit(vol)
-            time.sleep(0.05)
-            
-        self.volume_changed.emit(0.0)
-        self.finished.emit()
-
-    async def _speak_coro(self, text: str, voice: str):
+    async def _speak_continuous_coro(self, text: str, voice: str):
+        """Synthesize the entire text as one seamless stream for maximum naturalness."""
         try:
-            sentences = self._split_sentences(text)
-            self._is_active = True
-            first_sentence = True
-            
-            # Start volume simulation for the waveform animation
-            threading.Thread(target=self._simulate_volume, daemon=True).start()
-            
-            audio_queue = asyncio.Queue()
-            
-            async def producer():
-                for sentence in sentences:
-                    clean_tts = re.sub(r'[\*\#\_•\-\`]', '', sentence).strip()
-                    if not clean_tts:
-                        continue
-                    communicate = edge_tts.Communicate(clean_tts, voice, rate="+15%")
-                    audio_data = b""
-                    
-                    try:
-                        async for chunk in communicate.stream():
-                            if not self._is_active:
-                                break
-                            if chunk["type"] == "audio":
-                                audio_data += chunk["data"]
-                    except Exception as e:
-                        logger.error(f"TTS Stream Error: {e}")
-                        
-                    if audio_data:
-                        await audio_queue.put(audio_data)
-                
-                # Signal the consumer that we're done
-                await audio_queue.put(None)
-                        
-            producer_task = asyncio.create_task(producer())
-            
-            while self._is_active:
-                audio_data = await audio_queue.get()
-                if audio_data is None:
-                    break
-                    
-                # Decode audio data and generate RMS values for sync FIRST
-                try:
-                    decoded = miniaudio.decode(audio_data)
-                    samples = np.array(decoded.samples, dtype=np.int16)
-                    # 50ms chunks for sync
-                    chunk_size = int(decoded.sample_rate * 0.05) * decoded.nchannels
-                    sentence_rms = []
-                    
-                    if chunk_size > 0:
-                        for i in range(0, len(samples), chunk_size):
-                            chunk = samples[i:i+chunk_size]
-                            if len(chunk) > 0:
-                                # Simple RMS
-                                rms = np.sqrt(np.mean(chunk.astype(np.float32)**2))
-                                # Normalize slightly boosted so it looks good (max is 32768)
-                                norm_rms = min(1.0, (rms / 32768.0) * 3.0)
-                                sentence_rms.append(norm_rms)
-                except Exception as e:
-                    logger.error(f"Failed to calculate audio RMS: {e}")
-                    sentence_rms = []
-
-                # Wait for the previous sentence to finish playing
-                while pygame.mixer.music.get_busy() and self._is_active:
-                    await asyncio.sleep(0.01)
-                    
+            communicate = edge_tts.Communicate(text, voice, rate="+15%")
+            audio_data = b""
+            async for chunk in communicate.stream():
                 if not self._is_active:
-                    break
+                    return
+                if chunk["type"] == "audio":
+                    audio_data += chunk["data"]
 
-                self._rms_values = sentence_rms
+            if not audio_data or not self._is_active:
+                return
 
-                # Play the new sentence immediately
-                audio_io = io.BytesIO(audio_data)
-                pygame.mixer.music.load(audio_io)
-                pygame.mixer.music.play()
-                
-                if first_sentence:
-                    self.started.emit()
-                    first_sentence = False
-                
-            # Wait for the final sentence to finish playing
-            while pygame.mixer.music.get_busy() and self._is_active:
-                await asyncio.sleep(0.05)
-                
-            producer_task.cancel()
-            
+            # Compute RMS for volume animation
+            self._compute_rms(audio_data)
+            threading.Thread(target=self._run_rms_tracker, daemon=True).start()
+
+            # Play audio seamlessly on dedicated channel
+            sound = pygame.mixer.Sound(io.BytesIO(audio_data))
+            self._channel.play(sound)
+            self.started.emit()
+
+            # Wait until playback naturally completes
+            while self._channel.get_busy() and self._is_active:
+                await asyncio.sleep(0.03)
+
+            if self._is_active:
+                self.volume_changed.emit(0.0)
+                self.finished.emit()
+
         except asyncio.CancelledError:
-            logger.info("TTS Task cancelled due to barge-in.")
+            logger.info("TTS continuous task cancelled (barge-in).")
         except Exception as e:
-            logger.error(f"TTS Error: {e}")
+            logger.error(f"TTS Continuous Error: {e}")
         finally:
             self._is_active = False
 
+    # ─────────────────── Streaming Mode (Gapless Channel Queue) ───────────────────
+
     def speak_stream_start(self, voice: str = "en-US-AvaMultilingualNeural", is_local: bool = False):
+        """Initialize streaming TTS queue."""
         self.stop()
         self._is_active = True
-        
+
         async def init_queue():
             self._sentence_queue = asyncio.Queue()
-            
+
         asyncio.run_coroutine_threadsafe(init_queue(), self._loop).result()
-        self._current_task = asyncio.run_coroutine_threadsafe(self._speak_stream_coro(voice), self._loop)
+        self._current_task = asyncio.run_coroutine_threadsafe(
+            self._speak_stream_gapless_coro(voice), self._loop
+        )
 
     def speak_stream_append(self, sentence: str):
-        if self._is_active and sentence.strip():
-            import re
-            if re.search(r'[\u0D00-\u0D7F]', sentence):
-                pass
-            asyncio.run_coroutine_threadsafe(self._sentence_queue.put(sentence.strip()), self._loop)
-            
-    def speak_stream_end(self):
-        if self._is_active:
-            asyncio.run_coroutine_threadsafe(self._sentence_queue.put(None), self._loop)
+        """Append incoming sentence chunk to the speech stream."""
+        if self._is_active and sentence and sentence.strip():
+            clean_s = prepare_text_for_voice(sentence)
+            if clean_s:
+                asyncio.run_coroutine_threadsafe(
+                    self._sentence_queue.put(clean_s), self._loop
+                )
 
-    async def _speak_stream_coro(self, voice: str):
+    def speak_stream_end(self):
+        """Signal end of streaming sentences."""
+        if self._is_active:
+            asyncio.run_coroutine_threadsafe(
+                self._sentence_queue.put(None), self._loop
+            )
+
+    async def _speak_stream_gapless_coro(self, voice: str):
+        """
+        Gapless streaming playback:
+        Uses pygame.mixer.Channel.queue() to load the next sound ahead in hardware,
+        ensuring 0ms silence between sentences.
+        """
         try:
-            first_sentence = True
-            threading.Thread(target=self._simulate_volume, daemon=True).start()
             audio_queue = asyncio.Queue()
-            
+
+            # Producer task: downloads audio chunks in background
             async def producer():
                 while self._is_active:
                     sentence = await self._sentence_queue.get()
                     if sentence is None:
                         await audio_queue.put(None)
                         break
-                        
-                    clean_tts = re.sub(r'[\*\#\_•\-\`]', '', sentence).strip()
-                    if not clean_tts:
-                        continue
-                        
-                    audio_data = b""
-                    retries = 3
-                    for attempt in range(retries):
-                        communicate = edge_tts.Communicate(clean_tts, voice, rate="+15%")
-                        try:
-                            async for chunk in communicate.stream():
-                                if not self._is_active:
-                                    break
-                                if chunk["type"] == "audio":
-                                    audio_data += chunk["data"]
-                            
-                            # If we successfully got audio, break out of retry loop
-                            if audio_data:
-                                break
-                        except Exception as e:
-                            logger.error(f"TTS Stream Error on attempt {attempt+1}: {e}")
-                            if attempt < retries - 1:
-                                await asyncio.sleep(0.5)
-                        
-                    if audio_data:
-                        await audio_queue.put(audio_data)
-                        
-            producer_task = asyncio.create_task(producer())
-            
-            while self._is_active:
-                audio_data = await audio_queue.get()
-                if audio_data is None:
-                    break
-                    
-                try:
-                    decoded = miniaudio.decode(audio_data)
-                    samples = np.array(decoded.samples, dtype=np.int16)
-                    chunk_size = int(decoded.sample_rate * 0.05) * decoded.nchannels
-                    sentence_rms = []
-                    if chunk_size > 0:
-                        for i in range(0, len(samples), chunk_size):
-                            chunk = samples[i:i+chunk_size]
-                            if len(chunk) > 0:
-                                rms = np.sqrt(np.mean(chunk.astype(np.float32)**2))
-                                norm_rms = min(1.0, (rms / 32768.0) * 3.0)
-                                sentence_rms.append(norm_rms)
-                except Exception as e:
-                    logger.error(f"Failed to calculate audio RMS: {e}")
-                    sentence_rms = []
 
-                while pygame.mixer.music.get_busy() and self._is_active:
-                    await asyncio.sleep(0.01)
-                    
+                    clean_sentence = prepare_text_for_voice(sentence)
+                    if not clean_sentence:
+                        continue
+
+                    # Split incoming block into natural sub-sentences if needed
+                    sub_sentences = smart_split_sentences(clean_sentence)
+                    for sub in sub_sentences:
+                        if not self._is_active:
+                            break
+
+                        clean_sub = prepare_text_for_voice(sub)
+                        if not clean_sub:
+                            continue
+
+                        audio_data = b""
+                        retries = 3
+                        for attempt in range(retries):
+                            try:
+                                communicate = edge_tts.Communicate(clean_sub, voice, rate="+15%")
+                                async for chunk in communicate.stream():
+                                    if not self._is_active:
+                                        break
+                                    if chunk["type"] == "audio":
+                                        audio_data += chunk["data"]
+                                if audio_data:
+                                    break
+                            except Exception as ex:
+                                logger.warning(f"TTS fetch retry {attempt+1}: {ex}")
+                                if attempt < retries - 1:
+                                    await asyncio.sleep(0.3)
+
+                        if audio_data and self._is_active:
+                            try:
+                                sound = pygame.mixer.Sound(io.BytesIO(audio_data))
+                                self._compute_rms(audio_data)
+                                await audio_queue.put(sound)
+                            except Exception as ex:
+                                logger.error(f"Failed to create sound from audio chunk: {ex}")
+
+            producer_task = asyncio.create_task(producer())
+            first_sound = True
+
+            threading.Thread(target=self._run_rms_tracker, daemon=True).start()
+
+            # Consumer: keeps the audio channel queued with zero gaps
+            while self._is_active:
+                sound = await audio_queue.get()
+                if sound is None:
+                    break
+
                 if not self._is_active:
                     break
-                    
-                self._rms_values = sentence_rms
 
-                try:
-                    audio_io = io.BytesIO(audio_data)
-                    pygame.mixer.music.load(audio_io)
-                    pygame.mixer.music.play()
-                    
-                    if first_sentence:
+                if not self._channel.get_busy():
+                    # Channel is idle -> play immediately
+                    self._channel.play(sound)
+                    if first_sound:
                         self.started.emit()
-                        first_sentence = False
-                except Exception as e:
-                    logger.error(f"Failed to play audio chunk: {e}")
-                    continue
-                
-            while pygame.mixer.music.get_busy() and self._is_active:
-                await asyncio.sleep(0.05)
-                
+                        first_sound = False
+                else:
+                    # Channel is already playing a sound -> queue this sound in hardware
+                    self._channel.queue(sound)
+
+                    # Wait until the active sound transitions to the queued sound
+                    while self._channel.get_queue() is not None and self._is_active:
+                        await asyncio.sleep(0.02)
+
+            # Wait for remaining audio in channel to finish
+            while self._channel.get_busy() and self._is_active:
+                await asyncio.sleep(0.03)
+
             producer_task.cancel()
-            
+
+            # Emit finished only if completed naturally without barge-in
+            if self._is_active:
+                self.volume_changed.emit(0.0)
+                self.finished.emit()
+
         except asyncio.CancelledError:
-            logger.info("TTS Task cancelled due to barge-in.")
+            logger.info("TTS streaming task cancelled (barge-in).")
         except Exception as e:
-            logger.error(f"TTS Error: {e}")
+            logger.error(f"TTS Streaming Error: {e}")
         finally:
             self._is_active = False
-            self.volume_changed.emit(0.0)
-            self.finished.emit()
 
-# EOF
+    # ─────────────────── RMS Volume Animation ───────────────────
+
+    def _compute_rms(self, audio_data: bytes):
+        try:
+            decoded = miniaudio.decode(audio_data)
+            samples = np.array(decoded.samples, dtype=np.int16)
+            chunk_size = int(decoded.sample_rate * 0.05) * decoded.nchannels
+            if chunk_size > 0:
+                for i in range(0, len(samples), chunk_size):
+                    chunk = samples[i:i + chunk_size]
+                    if len(chunk) > 0:
+                        rms = np.sqrt(np.mean(chunk.astype(np.float32) ** 2))
+                        norm_rms = min(1.0, (rms / 32768.0) * 3.0)
+                        self._rms_values.append(norm_rms)
+        except Exception:
+            pass
+
+    def _run_rms_tracker(self):
+        """Smoothly emit RMS levels for visual waveform animation while playing."""
+        while self._is_active:
+            if self._channel.get_busy():
+                if self._rms_index < len(self._rms_values):
+                    vol = self._rms_values[self._rms_index]
+                    self._rms_index += 1
+                else:
+                    vol = 0.35  # Subtle fallback movement if buffer ended
+            else:
+                vol = 0.0
+
+            self.volume_changed.emit(vol)
+            time.sleep(0.05)
+
+        self.volume_changed.emit(0.0)

@@ -54,7 +54,7 @@ THINKING_DOT_FRAMES = [
 ]
 
 class SpeechBubble(QWidget):
-    followup_submitted = Signal(str, object)
+    followup_submitted = Signal(str, object, object)
 
     def __init__(self):
         super().__init__()
@@ -353,32 +353,23 @@ class SpeechBubble(QWidget):
 
             formatted_text = escaped_text.replace('\n', '<br>')
             
-            # Color **markdown bold** words & labels in yellow
-            formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
-            
-            # Format bullet points (•, -, *) with a sleek yellow bullet symbol
-            formatted_text = re.sub(
-                r'(^|<br>)\s*[•\-*]\s+',
-                r'\1&nbsp;&nbsp;<span style="color: #FFFF00; font-size: 14px; font-weight: bold;">&bull;</span>&nbsp;',
-                formatted_text
-            )
-            
-            # Highlight numbered list titles in yellow (e.g., "1. Title:")
-            formatted_text = re.sub(
-                r'(^|<br>)\s*(\d+\.\s+[^:<br>]+[:])',
-                r'\1<b style="color: #FFFF00;">\2</b>',
-                formatted_text
-            )
-            
-            # Highlight unbolded labels (e.g. "Definition:", "Key Features:", "Examples:") after bullets or line breaks
-            formatted_text = re.sub(
-                r'(^|<br>|&bull;&nbsp;)\s*([A-Za-z0-9\s]{2,25}:)',
-                r'\1<b style="color: #FFFF00;">\2</b>',
-                formatted_text
-            )
+            # Format bullet points with stylish yellow bullets
+            formatted_text = re.sub(r'(^|<br>)\s*[•\-\*]\s+', r'\1<span style="color: #FFFF00; font-weight: bold;">&bull;</span>&nbsp;', formatted_text)
+
+            # Highlight numbered list items (e.g. "1. ", "2. ") with yellow numbers
+            formatted_text = re.sub(r'(^|<br>)\s*(\d+[\.\)])\s+', r'\1<b style="color: #FFFF00;">\2</b>&nbsp;', formatted_text)
+
+            # Highlight page references in yellow (e.g. "Page 3", "[Page 2]", "(Page 5)")
+            formatted_text = re.sub(r'(\bPage\s+\d+\b|\[Page\s+\d+\]|\(Page\s+\d+\))', r'<b style="color: #FFFF00;">\1</b>', formatted_text, flags=re.IGNORECASE)
+
+            # Highlight numbered list titles in yellow
+            formatted_text = re.sub(r'(^|<br>)\s*(\d+\.\s+[^:]+[:])', r'\1<b style="color: #FFFF00;">\2</b>', formatted_text)
             
             # Highlight quoted words in yellow
             formatted_text = re.sub(r'&quot;(.*?)&quot;', r'&quot;<b style="color: #FFFF00;">\1</b>&quot;', formatted_text)
+            
+            # Color important words yellow
+            formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
             
             formatted_text += yt_html
             
@@ -416,7 +407,7 @@ class SpeechBubble(QWidget):
         elif is_thinking:
             optimal_width = min(max(content_w, 155), 440)
         else:
-            optimal_width = min(max(content_w, 220 if '\n' in text else 120), 480)
+            optimal_width = min(max(content_w, 160), 480)
             
         self.scroll_area.setFixedWidth(optimal_width)
         if hasattr(self, 'bottom_bar'):
@@ -426,7 +417,7 @@ class SpeechBubble(QWidget):
         if doc_height < 10:
             doc_height = self.text_label.sizeHint().height()
             
-        new_height = min(max(doc_height + 6, 28), 340)
+        new_height = min(max(doc_height + 12, 28), 380)
         self.scroll_area.setFixedHeight(new_height)
         
         self.adjustSize()
@@ -476,13 +467,19 @@ class SpeechBubble(QWidget):
     def on_submit_followup(self):
         raw_text = self.input_field.text().strip()
         pasted_img = getattr(self.input_field, 'pasted_image', None)
-        if raw_text or pasted_img:
-            clean_text = raw_text.replace("[Image]", "").strip()
-            if not clean_text and pasted_img:
-                clean_text = "What is this? Explain briefly."
-            self.followup_submitted.emit(clean_text, pasted_img)
+        pasted_doc = getattr(self.input_field, 'pasted_document', None)
+        if raw_text or pasted_img or pasted_doc:
+            clean_text = raw_text.replace("[Image]", "")
+            clean_text = re.sub(r'\[Doc:[^\]]+\]', '', clean_text).strip()
+            if not clean_text:
+                if pasted_doc:
+                    clean_text = "Please summarize this document and highlight its key points."
+                elif pasted_img:
+                    clean_text = "What is this? Explain briefly."
+            self.followup_submitted.emit(clean_text, pasted_img, pasted_doc)
             self.input_field.clear()
             self.input_field.pasted_image = None
+            self.input_field.pasted_document = None
             self.hide_input()
 
     def keyPressEvent(self, event: QKeyEvent):

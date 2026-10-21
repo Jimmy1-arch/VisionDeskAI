@@ -55,6 +55,7 @@ class HotkeyManager(QObject):
             keyboard.add_hotkey(self.qr_share_hotkey, self._on_qr_share_hotkey)
             
             # PTT Support
+            self._voice_key_held = False
             keyboard.add_hotkey(self.voice_blue_hotkey, self._on_voice_blue_down)
             base_key = self.voice_blue_hotkey.split('+')[-1]
             keyboard.on_release_key(base_key, lambda e: self._on_voice_blue_up())
@@ -80,12 +81,16 @@ class HotkeyManager(QObject):
         self.text_hotkey_pressed.emit()
         
     def _on_voice_blue_down(self):
-        logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} DOWN!")
-        self.voice_blue_hotkey_down.emit()
+        if not getattr(self, '_voice_key_held', False):
+            self._voice_key_held = True
+            logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} DOWN!")
+            self.voice_blue_hotkey_down.emit()
         
     def _on_voice_blue_up(self):
-        logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} UP!")
-        self.voice_blue_hotkey_up.emit()
+        if getattr(self, '_voice_key_held', False):
+            self._voice_key_held = False
+            logger.info(f"Voice blue hotkey {self.voice_blue_hotkey} UP!")
+            self.voice_blue_hotkey_up.emit()
         
 
     def _on_focus_hotkey(self):
