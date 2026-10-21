@@ -125,9 +125,13 @@ class DocumentRAGEngine:
     Indexes documents using Ollama's nomic-embed-text model and performs
     in-memory cosine similarity retrieval for questions.
     """
-    def __init__(self, model_name: str = "nomic-embed-text"):
+    def __init__(self, model_name: str = None):
+        if not model_name:
+            from utils.config import ConfigManager
+            model_name = ConfigManager.get_api_key("OLLAMA_EMBED_MODEL") or os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
         self.model_name = model_name
-        self.client = ollama.Client()
+        host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+        self.client = ollama.Client(host=host)
         self._cache = {}  # file_path: {'mtime': float, 'chunks': list, 'embeddings': np.ndarray}
 
     def index_document(self, file_path: str) -> bool:
