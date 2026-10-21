@@ -54,9 +54,8 @@ class GeminiClient:
         for attempt in range(max_retries):
             try:
                 logger.info(f"Sending question to Gemini: '{question}' (Attempt {attempt + 1})")
-                # Resize image to 1024x1024 if present to speed up API response while maintaining accuracy
-                if image:
-                    image.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+                # Resize image to 1024x1024 to speed up API response while maintaining accuracy
+                image.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
                 
                 prompt = f"{SYSTEM_PROMPT}\n\n"
                 
@@ -96,9 +95,7 @@ class GeminiClient:
                 else:
                     prompt += f"\nUser Question/Task: {question}"
                 
-                req_contents = [prompt]
-                if image:
-                    req_contents.append(image)
+                req_contents = [prompt, image]
                 if audio_bytes:
                     req_contents.append(types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"))
                 
@@ -112,10 +109,41 @@ class GeminiClient:
                 )
                 
                 full_text = ""
-                last_spoken_len = 0
+                spoken_char_len = 0
                 import re
                 
-                from core.tts_service import smart_split_sentences
+                def extract_stream_chunks(text: str, offset: int) -> tuple[list[str], int]:
+                    unspoken = text[offset:]
+                    if not unspoken:
+                        return [], offset
+                    chunks = []
+                    cur = offset
+                    if cur == 0:
+                        words = unspoken.strip().split()
+                        m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
+                        if m and len(m.group(1).split()) >= 3:
+                            matched = m.group(0)
+                            chunks.append(matched)
+                            cur += len(matched)
+                            unspoken = text[cur:]
+                        elif len(words) >= 6:
+                            first_words = ' '.join(words[:5])
+                            idx = unspoken.find(first_words) + len(first_words)
+                            chunk = unspoken[:idx]
+                            chunks.append(chunk)
+                            cur += len(chunk)
+                            unspoken = text[cur:]
+                    while unspoken:
+                        m = re.search(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?]+|\n+)(\s+|$)', unspoken)
+                        if m:
+                            matched = m.group(0)
+                            chunks.append(matched)
+                            cur += len(matched)
+                            unspoken = text[cur:]
+                        else:
+                            break
+                    return chunks, cur
+
                 for chunk in response_stream:
                     if chunk.text:
                         full_text += chunk.text
@@ -123,24 +151,20 @@ class GeminiClient:
                             match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
                             if match:
                                 current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
-                                sentences = smart_split_sentences(current_spoken)
-                                if len(sentences) > 1:
-                                    # Speak completed sentences without adding trailing spaces after periods
-                                    complete_sentences = "".join(sentences[:-1])
-                                    if len(complete_sentences) > last_spoken_len:
-                                        new_text = complete_sentences[last_spoken_len:]
-                                        if new_text.strip():
-                                            stream_callback(re.sub(r'\.\s+', '.', new_text))
-                                        last_spoken_len = len(complete_sentences)
+                                new_chunks, spoken_char_len = extract_stream_chunks(current_spoken, spoken_char_len)
+                                for c in new_chunks:
+                                    clean_c = c.strip()
+                                    if clean_c:
+                                        stream_callback(re.sub(r'\.\s+', '.', clean_c))
                                     
                 if stream_callback:
                     match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
                     if match:
                         current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
-                        if len(current_spoken) > last_spoken_len:
-                            new_text = current_spoken[last_spoken_len:]
-                            if new_text.strip():
-                                stream_callback(re.sub(r'\.\s+', '.', new_text))
+                        if spoken_char_len < len(current_spoken):
+                            rem = current_spoken[spoken_char_len:].strip()
+                            if rem:
+                                stream_callback(re.sub(r'\.\s+', '.', rem))
                 
                 return parse_ai_response(full_text)
             except Exception as e:

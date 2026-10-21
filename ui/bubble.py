@@ -54,7 +54,7 @@ THINKING_DOT_FRAMES = [
 ]
 
 class SpeechBubble(QWidget):
-    followup_submitted = Signal(str, object, object)
+    followup_submitted = Signal(str, object)
 
     def __init__(self):
         super().__init__()
@@ -359,9 +359,6 @@ class SpeechBubble(QWidget):
             # Highlight numbered list items (e.g. "1. ", "2. ") with yellow numbers
             formatted_text = re.sub(r'(^|<br>)\s*(\d+[\.\)])\s+', r'\1<b style="color: #FFFF00;">\2</b>&nbsp;', formatted_text)
 
-            # Highlight page references in yellow (e.g. "Page 3", "[Page 2]", "(Page 5)")
-            formatted_text = re.sub(r'(\bPage\s+\d+\b|\[Page\s+\d+\]|\(Page\s+\d+\))', r'<b style="color: #FFFF00;">\1</b>', formatted_text, flags=re.IGNORECASE)
-
             # Highlight numbered list titles in yellow
             formatted_text = re.sub(r'(^|<br>)\s*(\d+\.\s+[^:]+[:])', r'\1<b style="color: #FFFF00;">\2</b>', formatted_text)
             
@@ -467,19 +464,13 @@ class SpeechBubble(QWidget):
     def on_submit_followup(self):
         raw_text = self.input_field.text().strip()
         pasted_img = getattr(self.input_field, 'pasted_image', None)
-        pasted_doc = getattr(self.input_field, 'pasted_document', None)
-        if raw_text or pasted_img or pasted_doc:
-            clean_text = raw_text.replace("[Image]", "")
-            clean_text = re.sub(r'\[Doc:[^\]]+\]', '', clean_text).strip()
-            if not clean_text:
-                if pasted_doc:
-                    clean_text = "Please summarize this document and highlight its key points."
-                elif pasted_img:
-                    clean_text = "What is this? Explain briefly."
-            self.followup_submitted.emit(clean_text, pasted_img, pasted_doc)
+        if raw_text or pasted_img:
+            clean_text = raw_text.replace("[Image Attached]", "").replace("📎 [Image Attached]", "").replace("[Image]", "").strip()
+            if not clean_text and pasted_img:
+                clean_text = "What is this? Explain briefly."
+            self.followup_submitted.emit(clean_text, pasted_img)
             self.input_field.clear()
             self.input_field.pasted_image = None
-            self.input_field.pasted_document = None
             self.hide_input()
 
     def keyPressEvent(self, event: QKeyEvent):

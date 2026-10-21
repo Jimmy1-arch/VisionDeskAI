@@ -27,3 +27,7 @@ Thumbs.db
 # Database Images
 data/images/
 *.db
+
+# Scratch and temp files
+scratch_answer.txt
+scratch/

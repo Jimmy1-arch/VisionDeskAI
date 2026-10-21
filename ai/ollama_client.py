@@ -75,7 +75,6 @@ class LocalAIClient:
                 "Provide clear, accurate, and direct answers aligned specifically with what the user is asking. "
                 "Structure your response with separate paragraphs (separated by blank lines) for distinct concepts or thoughts. "
                 "Use bullet points (• or -) or numbered points (1., 2.) when explaining multiple steps or listing items. "
-                "Do not put spaces after periods (e.g. 'concept one.Concept two.') so the voice synthesizer speaks smoothly without pauses. "
                 "Highlight key concepts, terms, and titles using **bold**. "
                 "If the user asks for a simple explanation (e.g. for a child, 5-year-old, or beginner), explain simply using vivid everyday analogies without repeating yourself. "
                 "CRITICAL ANTI-REPETITION RULES: "
@@ -137,22 +136,51 @@ class LocalAIClient:
                 stream=True,
                 keep_alive="30m",
                 options={
-                    "temperature": 0.65,
-                    "repeat_penalty": 1.2,
-                    "repeat_last_n": 256,
-                    "top_k": 40,
+                    "temperature": 0.7,
                     "top_p": 0.9,
-                    "presence_penalty": 0.5,
-                    "frequency_penalty": 0.5,
+                    "repeat_penalty": 1.1,
                     "num_ctx": 4096,
-                    "num_predict": num_predict
+                    "num_predict": num_predict,
+                    "stop": ["<|im_end|>", "<|endoftext|>"]
                 }
             )
 
             full_text = ""
-            last_spoken_len = 0
+            spoken_char_len = 0
             import re
             
+            def extract_stream_chunks(text: str, offset: int) -> tuple[list[str], int]:
+                unspoken = text[offset:]
+                if not unspoken:
+                    return [], offset
+                chunks = []
+                cur = offset
+                if cur == 0:
+                    words = unspoken.strip().split()
+                    m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
+                    if m and len(m.group(1).split()) >= 3:
+                        matched = m.group(0)
+                        chunks.append(matched)
+                        cur += len(matched)
+                        unspoken = text[cur:]
+                    elif len(words) >= 6:
+                        first_words = ' '.join(words[:5])
+                        idx = unspoken.find(first_words) + len(first_words)
+                        chunk = unspoken[:idx]
+                        chunks.append(chunk)
+                        cur += len(chunk)
+                        unspoken = text[cur:]
+                while unspoken:
+                    m = re.search(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?]+|\n+)(\s+|$)', unspoken)
+                    if m:
+                        matched = m.group(0)
+                        chunks.append(matched)
+                        cur += len(matched)
+                        unspoken = text[cur:]
+                    else:
+                        break
+                return chunks, cur
+
             for chunk in response:
                 content = chunk['message']['content'] if isinstance(chunk, dict) else getattr(getattr(chunk, 'message', None), 'content', '')
                 if content:
@@ -186,26 +214,30 @@ class LocalAIClient:
                     if ui_stream_callback:
                         ui_stream_callback(cleaned_current)
                         
-                    if stream_callback and len(completed_sentences_list) > 1:
-                        # Only speak completed sentences (all except the currently forming sentence at end)
-                        complete_sentences = "".join(completed_sentences_list[:-1])
-                            
-                        if len(complete_sentences) > last_spoken_len:
-                            new_text = complete_sentences[last_spoken_len:]
-                            if new_text.strip():
-                                stream_callback(re.sub(r'\.\s+', '.', clean_response(new_text)))
-                            last_spoken_len = len(complete_sentences)
+                    if stream_callback:
+                        new_chunks, spoken_char_len = extract_stream_chunks(full_text, spoken_char_len)
+                        for c in new_chunks:
+                            clean_c = clean_response(c).strip()
+                            if clean_c:
+                                stream_callback(re.sub(r'\.\s+', '.', clean_c))
                             
                     if is_loop:
                         break
                             
-            if stream_callback and len(full_text) > last_spoken_len:
-                new_text = full_text[last_spoken_len:]
-                if new_text.strip():
-                    stream_callback(re.sub(r'\.\s+', '.', clean_response(new_text)))
+            if stream_callback and spoken_char_len < len(full_text):
+                remaining = full_text[spoken_char_len:].strip()
+                if remaining:
+                    clean_rem = clean_response(remaining).strip()
+                    if clean_rem:
+                        stream_callback(re.sub(r'\.\s+', '.', clean_rem))
                         
             return {"answer": clean_response(full_text.strip()), "is_error": False, "is_task_complete": True}
             
         except Exception as e:
             logger.error(f"Ollama chat error: {e}")
+            # If Ollama aborted due to token repeat or engine cutoff, but we already have a generated answer,
+            # salvage and display the valid answer rather than crashing with an error message
+            if full_text and len(full_text.strip()) > 30:
+                logger.info(f"Salvaged partial response ({len(full_text)} chars) despite Ollama abort: {e}")
+                return {"answer": clean_response(full_text.strip()), "is_error": False, "is_task_complete": True}
             return {"answer": f"Error: {e}", "is_error": True, "spoken_explanation": "I encountered an error connecting to the local model."}
