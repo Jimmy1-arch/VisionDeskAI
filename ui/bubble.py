@@ -4,7 +4,7 @@ ui/bubble.py
 A terminal-style output widget that displays the text response from the AI.
 """
 
-from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QScrollArea, QPushButton, QLineEdit
+from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QScrollArea, QPushButton, QLineEdit, QToolButton
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QRect
 from PySide6.QtGui import QFont, QGuiApplication, QKeyEvent
 import pynput
@@ -53,8 +53,76 @@ THINKING_DOT_FRAMES = [
     ),
 ]
 
+class BubbleDragBar(QWidget):
+    """
+    Top drag header bar that allows moving the response bubble anywhere on screen.
+    """
+    def __init__(self, bubble):
+        super().__init__(bubble)
+        self.bubble = bubble
+        self.setObjectName("BubbleDragBar")
+        self.setFixedHeight(18)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Click and drag to move window (Double-click to re-center)")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 0, 4, 0)
+        layout.setSpacing(0)
+
+        # Left placeholder to balance close button
+        self.left_spacer = QWidget(self)
+        self.left_spacer.setFixedWidth(16)
+        layout.addWidget(self.left_spacer)
+
+        self.grip_label = QLabel("⠿  ⠿  ⠿", self)
+        self.grip_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.grip_label.setObjectName("BubbleDragGrip")
+        layout.addWidget(self.grip_label, 1)
+
+        self.close_btn = QToolButton(self)
+        self.close_btn.setText("✕")
+        self.close_btn.setObjectName("BubbleCloseBtn")
+        self.close_btn.setFixedSize(16, 14)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setToolTip("Close response (Esc)")
+        self.close_btn.clicked.connect(self.bubble.dismiss)
+        layout.addWidget(self.close_btn)
+
+        self._drag_start_pos = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._drag_start_pos = event.globalPosition().toPoint() - self.bubble.pos()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_start_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            new_pos = event.globalPosition().toPoint() - self._drag_start_pos
+            self.bubble.move(new_pos)
+            self.bubble._user_dragged = True
+            self.bubble._last_user_pos = new_pos
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._drag_start_pos = None
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        self.bubble._user_dragged = False
+        self.bubble._last_user_pos = None
+        self.bubble.ensure_onscreen()
+        event.accept()
+
 class SpeechBubble(QWidget):
     followup_submitted = Signal(str, object)
+    response_navigated = Signal(int, dict)
+    dismissed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -70,9 +138,19 @@ class SpeechBubble(QWidget):
         self.mouse_listener = pynput.mouse.Listener(on_scroll=self.on_global_scroll)
         self.mouse_listener.start()
         
+        # Navigation / Response history
+        self.history = []
+        self.current_history_idx = -1
+        self._user_dragged = False
+        self._last_user_pos = None
+        
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(2)
+        self.layout.setSpacing(0)
+        
+        # Drag bar on top
+        self.drag_bar = BubbleDragBar(self)
+        self.layout.addWidget(self.drag_bar)
         
         self.text_label = QLabel(self)
         self.text_label.setWordWrap(True)
@@ -96,18 +174,57 @@ class SpeechBubble(QWidget):
         
         self.layout.addWidget(self.scroll_area)
         
-        # Bottom action bar for follow-up questions
+        # Bottom action bar for navigation & follow-up questions
         self.bottom_bar = QWidget(self)
         self.bottom_bar.setObjectName("BubbleBottomBar")
         self.bottom_layout = QVBoxLayout(self.bottom_bar)
         self.bottom_layout.setContentsMargins(4, 4, 4, 4)
         self.bottom_layout.setSpacing(4)
         
-        self.ask_btn = QPushButton("Ask follow-up...", self.bottom_bar)
+        # Action row holding [<] [1/1] [>] and [Ask follow-up...]
+        self.action_row = QWidget(self.bottom_bar)
+        self.action_row_layout = QHBoxLayout(self.action_row)
+        self.action_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.action_row_layout.setSpacing(4)
+        
+        # Navigation container: [<] [1/1] [>]
+        self.nav_container = QWidget(self.action_row)
+        self.nav_layout = QHBoxLayout(self.nav_container)
+        self.nav_layout.setContentsMargins(0, 0, 0, 0)
+        self.nav_layout.setSpacing(2)
+        
+        self.prev_btn = QPushButton("<", self.nav_container)
+        self.prev_btn.setObjectName("NavBtn")
+        self.prev_btn.setFixedSize(26, 26)
+        self.prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_btn.setToolTip("Back to previous response (Left Arrow or [)")
+        self.prev_btn.clicked.connect(self.navigate_prev)
+        
+        self.page_label = QLabel("1/1", self.nav_container)
+        self.page_label.setObjectName("NavPageLabel")
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.next_btn = QPushButton(">", self.nav_container)
+        self.next_btn.setObjectName("NavBtn")
+        self.next_btn.setFixedSize(26, 26)
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.setToolTip("Forward to next response (Right Arrow or ])")
+        self.next_btn.clicked.connect(self.navigate_next)
+        
+        self.nav_layout.addWidget(self.prev_btn)
+        self.nav_layout.addWidget(self.page_label)
+        self.nav_layout.addWidget(self.next_btn)
+        
+        self.ask_btn = QPushButton("Ask follow-up...", self.action_row)
         self.ask_btn.setFont(font)
         self.ask_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ask_btn.clicked.connect(self.on_ask_clicked)
-        self.bottom_layout.addWidget(self.ask_btn)
+        
+        self.action_row_layout.addWidget(self.nav_container)
+        self.action_row_layout.addWidget(self.ask_btn, 1)
+        
+        self.nav_container.hide()
+        self.bottom_layout.addWidget(self.action_row)
         
         self.input_container = QWidget(self.bottom_bar)
         input_h_layout = QHBoxLayout(self.input_container)
@@ -159,11 +276,51 @@ class SpeechBubble(QWidget):
     def set_mode(self, is_detailed: bool):
         yellow_accent = "#FFFF00"
         
+        drag_style = """
+            QWidget#BubbleDragBar {
+                background-color: rgba(18, 18, 18, 230);
+                border: 1px solid rgba(40, 40, 40, 220);
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                border-bottom: none;
+            }
+            QWidget#BubbleDragBar:hover {
+                background-color: rgba(28, 28, 28, 245);
+                border-color: rgba(65, 65, 65, 240);
+            }
+            QLabel#BubbleDragGrip {
+                color: #777777;
+                font-size: 11px;
+                letter-spacing: 3px;
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
+            QWidget#BubbleDragBar:hover QLabel#BubbleDragGrip {
+                color: #FFFF00;
+            }
+            QToolButton#BubbleCloseBtn {
+                color: #888888;
+                background: transparent;
+                border: none;
+                font-size: 10px;
+                font-weight: bold;
+                border-radius: 2px;
+                padding: 0px;
+                margin: 0px;
+            }
+            QToolButton#BubbleCloseBtn:hover {
+                color: #FFFFFF;
+                background-color: rgba(220, 50, 50, 200);
+            }
+        """
+        self.drag_bar.setStyleSheet(drag_style)
+
         base_style = """
             QScrollArea {
                 background-color: rgba(13, 13, 13, 210);
                 border: 1px solid rgba(34, 34, 34, 210);
-                border-radius: 4px;
+                border-radius: 0px;
             }
             QScrollArea > QWidget > QWidget {
                 background: transparent;
@@ -199,7 +356,9 @@ class SpeechBubble(QWidget):
             QWidget#BubbleBottomBar {{
                 background-color: rgba(13, 13, 13, 210);
                 border: 1px solid rgba(34, 34, 34, 210);
-                border-radius: 4px;
+                border-top: none;
+                border-bottom-left-radius: 6px;
+                border-bottom-right-radius: 6px;
             }}
             QPushButton#AskBtn {{
                 background-color: rgba(18, 18, 18, 200);
@@ -216,6 +375,35 @@ class SpeechBubble(QWidget):
                 background-color: rgba(30, 30, 30, 220);
                 border: 1px solid {yellow_accent};
                 color: {yellow_accent};
+            }}
+            QPushButton#NavBtn {{
+                background-color: rgba(18, 18, 18, 200);
+                color: #D0D0D0;
+                border: 1px solid rgba(45, 45, 45, 210);
+                border-radius: 4px;
+                font-family: Consolas, monospace;
+                font-size: 13px;
+                font-weight: bold;
+                padding: 0px;
+            }}
+            QPushButton#NavBtn:hover {{
+                background-color: rgba(30, 30, 30, 220);
+                border: 1px solid {yellow_accent};
+                color: {yellow_accent};
+            }}
+            QPushButton#NavBtn:disabled {{
+                background-color: rgba(14, 14, 14, 120);
+                color: #3E3E3E;
+                border: 1px solid rgba(28, 28, 28, 150);
+            }}
+            QLabel#NavPageLabel {{
+                color: #888888;
+                background: transparent;
+                border: none;
+                font-family: Consolas, monospace;
+                font-size: 11px;
+                padding: 0 4px;
+                min-width: 28px;
             }}
             QLineEdit {{
                 background-color: rgba(13, 13, 13, 220);
@@ -296,6 +484,35 @@ class SpeechBubble(QWidget):
         if hasattr(self, 'thinking_timer') and self.thinking_timer.isActive():
             self.thinking_timer.stop()
 
+    def dismiss(self):
+        self.stop_thinking_animation()
+        self.hide()
+        self.dismissed.emit()
+
+    def reset_bubble(self, clear_history: bool = True):
+        self.stop_thinking_animation()
+        self.current_formatted_text = ""
+        self.text_label.clear()
+        if hasattr(self, 'input_container'):
+            self.input_container.hide()
+        if hasattr(self, 'action_row'):
+            self.action_row.show()
+        if hasattr(self, 'input_field'):
+            self.input_field.clear()
+            if hasattr(self.input_field, 'pasted_image'):
+                self.input_field.pasted_image = None
+        if hasattr(self, 'bottom_bar'):
+            self.bottom_bar.hide()
+        if clear_history:
+            self.clear_history()
+
+    def clear_history(self):
+        self.history = []
+        self.current_history_idx = -1
+        self._user_dragged = False
+        self._last_user_pos = None
+        self.update_nav_controls()
+
     def hide(self):
         self.stop_thinking_animation()
         super().hide()
@@ -304,7 +521,7 @@ class SpeechBubble(QWidget):
         self.stop_thinking_animation()
         super().hideEvent(event)
 
-    def show_message(self, text: str, pos, question: str = None, allow_followup: bool = False):
+    def show_message(self, text: str, pos=None, question: str = None, allow_followup: bool = False, conversation_history: list = None, raw_answer: str = None, has_target: bool = False, is_followup: bool = False):
         import re
         import html
         
@@ -326,12 +543,17 @@ class SpeechBubble(QWidget):
             text = calc_text
         else:
             self.stop_thinking_animation()
+            from ai.response_cleaner import clean_response
             yt_tag = "[[YT_SUGGESTIONS_HTML]]"
             yt_html = ""
             if yt_tag in text:
                 parts = text.split(yt_tag, 1)
-                text = parts[0]
+                text = clean_response(parts[0])
                 yt_html = parts[1]
+                self._has_yt = True
+            else:
+                text = clean_response(text)
+                self._has_yt = False
 
             escaped_text = html.escape(text)
             # Dynamically highlight important keywords from the user's question
@@ -379,17 +601,52 @@ class SpeechBubble(QWidget):
         self.current_formatted_text = formatted_text
         self.update_label_text()
         
+        # Save completed response to navigation history
+        if allow_followup and not is_thinking:
+            if not is_followup:
+                # Top-level / fresh question -> start with a clean navigation history
+                self.history = []
+                self.current_history_idx = -1
+                self._user_dragged = False
+                self._last_user_pos = None
+            elif self.current_history_idx < len(self.history) - 1:
+                # Branching from earlier history entry
+                self.history = self.history[:self.current_history_idx + 1]
+
+            entry = {
+                "raw_text": text,
+                "raw_answer": raw_answer if raw_answer is not None else text,
+                "calc_text": text,
+                "formatted_text": formatted_text,
+                "question": question,
+                "pos": pos,
+                "allow_followup": allow_followup,
+                "conversation_history": list(conversation_history) if conversation_history else []
+            }
+            self.history.append(entry)
+            if len(self.history) > 30:
+                self.history.pop(0)
+            self.current_history_idx = len(self.history) - 1
+            self.update_nav_controls()
+        
         # Configure bottom follow-up bar
         if hasattr(self, 'bottom_bar'):
             if allow_followup:
                 self.bottom_bar.show()
                 if hasattr(self, 'input_container'):
                     self.input_container.hide()
-                    self.ask_btn.show()
+                    self.action_row.show()
                     self.input_field.clear()
+                self.update_nav_controls()
             else:
                 self.bottom_bar.hide()
         
+        self._recalculate_size(text, allow_followup=allow_followup, is_thinking=is_thinking, pos=pos, has_target=has_target)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _recalculate_size(self, text: str, allow_followup: bool = False, is_thinking: bool = False, pos=None, has_target: bool = False):
         fm = self.text_label.fontMetrics()
         from PySide6.QtCore import QRect
         if '\n' not in text and len(text) < 60:
@@ -399,14 +656,23 @@ class SpeechBubble(QWidget):
             br = fm.boundingRect(QRect(0, 0, 420, 0), Qt.TextWordWrap, text)
             content_w = br.width() + 30
         
-        if allow_followup:
-            optimal_width = min(max(content_w, 320), 480)
-        elif is_thinking:
-            optimal_width = min(max(content_w, 155), 440)
+        has_yt = getattr(self, '_has_yt', False)
+        if is_thinking:
+            optimal_width = min(max(content_w, 155), 320)
+            max_height = 80
+        elif has_yt:
+            optimal_width = min(max(content_w, 420), 480)
+            max_height = 420
+        elif allow_followup:
+            optimal_width = min(max(content_w, 320), 460)
+            max_height = 290
         else:
-            optimal_width = min(max(content_w, 160), 480)
+            optimal_width = min(max(content_w, 200), 460)
+            max_height = 290
             
+        self.drag_bar.setFixedWidth(optimal_width)
         self.scroll_area.setFixedWidth(optimal_width)
+        self.scroll_area.setMaximumHeight(max_height)
         if hasattr(self, 'bottom_bar'):
             self.bottom_bar.setFixedWidth(optimal_width)
         
@@ -414,38 +680,90 @@ class SpeechBubble(QWidget):
         if doc_height < 10:
             doc_height = self.text_label.sizeHint().height()
             
-        new_height = min(max(doc_height + 12, 28), 380)
+        new_height = min(max(doc_height + 8, 28), max_height)
         self.scroll_area.setFixedHeight(new_height)
         
         self.adjustSize()
         
-        screen = QGuiApplication.screenAt(pos)
-        if not screen:
-            screen = QGuiApplication.primaryScreen()
-            
-        screen_geom = screen.availableGeometry()
         bubble_w = self.width()
         bubble_h = self.height()
         
-        x = pos.x() + 10
-        y = pos.y() + 10
-        
-        if x + bubble_w > screen_geom.right():
-            x = pos.x() - bubble_w - 10
+        screen = QGuiApplication.primaryScreen()
+        if pos is not None:
+            s = QGuiApplication.screenAt(pos)
+            if s: screen = s
+        elif self._last_user_pos is not None:
+            s = QGuiApplication.screenAt(self._last_user_pos)
+            if s: screen = s
             
-        if y + bubble_h > screen_geom.bottom():
-            y = pos.y() - bubble_h - 10
-            
-        if x < screen_geom.left(): x = screen_geom.left() + 10
-        if y < screen_geom.top(): y = screen_geom.top() + 10
+        screen_geom = screen.availableGeometry()
+
+        # 1. Custom drag position: user manually dragged the window
+        if getattr(self, '_user_dragged', False) and self._last_user_pos is not None:
+            x = self._last_user_pos.x()
+            y = self._last_user_pos.y()
+        # 2. Specific UI element target on screen (arrow pointing directly to it)
+        elif has_target and pos is not None:
+            x = pos.x() + 10
+            y = pos.y() + 10
+            if x + bubble_w > screen_geom.right() - 8:
+                x = pos.x() - bubble_w - 10
+            if y + bubble_h > screen_geom.bottom() - 8:
+                y = pos.y() - bubble_h - 10
+        # 3. Default: Centered horizontally, shifted just a little towards the right
+        else:
+            center_x = screen_geom.left() + (screen_geom.width() - bubble_w) // 2
+            x = center_x + 55  # in between, slightly to the right
+            center_y = screen_geom.top() + (screen_geom.height() - bubble_h) // 2
+            y = max(screen_geom.top() + 20, center_y - 25)
+
+        # Screen boundary clamping
+        if x + bubble_w > screen_geom.right() - 8:
+            x = screen_geom.right() - bubble_w - 8
+        if y + bubble_h > screen_geom.bottom() - 8:
+            y = screen_geom.bottom() - bubble_h - 8
+        if x < screen_geom.left() + 8:
+            x = screen_geom.left() + 8
+        if y < screen_geom.top() + 8:
+            y = screen_geom.top() + 8
 
         self.move(x, y)
-        self.show()
-        self.raise_()
-        self.activateWindow()
+
+    def update_nav_controls(self):
+        total = len(self.history)
+        if total > 1:
+            self.nav_container.show()
+            self.page_label.setText(f"{self.current_history_idx + 1}/{total}")
+            self.prev_btn.setEnabled(self.current_history_idx > 0)
+            self.next_btn.setEnabled(self.current_history_idx < total - 1)
+        else:
+            self.nav_container.hide()
+            self.page_label.setText("1/1")
+            self.prev_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
+
+    def navigate_prev(self):
+        if self.current_history_idx > 0:
+            self.show_history_entry(self.current_history_idx - 1)
+
+    def navigate_next(self):
+        if self.current_history_idx < len(self.history) - 1:
+            self.show_history_entry(self.current_history_idx + 1)
+
+    def show_history_entry(self, idx: int):
+        if 0 <= idx < len(self.history):
+            self.current_history_idx = idx
+            entry = self.history[idx]
+            self.stop_thinking_animation()
+            self.current_formatted_text = entry["formatted_text"]
+            self.update_label_text()
+            self.update_nav_controls()
+            self.scroll_area.verticalScrollBar().setValue(0)
+            self._recalculate_size(entry["calc_text"], allow_followup=entry.get("allow_followup", True))
+            self.response_navigated.emit(idx, entry)
 
     def on_ask_clicked(self):
-        self.ask_btn.hide()
+        self.action_row.hide()
         self.input_container.show()
         self.adjustSize()
         self.ensure_onscreen()
@@ -455,7 +773,7 @@ class SpeechBubble(QWidget):
 
     def hide_input(self):
         self.input_container.hide()
-        self.ask_btn.show()
+        self.action_row.show()
         self.input_field.clear()
         if hasattr(self.input_field, 'pasted_image'):
             self.input_field.pasted_image = None
@@ -479,6 +797,21 @@ class SpeechBubble(QWidget):
                 self.hide_input()
                 event.accept()
                 return
+            else:
+                self.dismiss()
+                event.accept()
+                return
+        elif not self.input_container.isVisible():
+            if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_BracketLeft):
+                if self.current_history_idx > 0:
+                    self.navigate_prev()
+                    event.accept()
+                    return
+            elif event.key() in (Qt.Key.Key_Right, Qt.Key.Key_BracketRight):
+                if self.current_history_idx < len(self.history) - 1:
+                    self.navigate_next()
+                    event.accept()
+                    return
         super().keyPressEvent(event)
 
     def ensure_onscreen(self):
@@ -487,16 +820,26 @@ class SpeechBubble(QWidget):
             screen = QGuiApplication.primaryScreen()
             
         screen_geom = screen.availableGeometry()
-        x = self.x()
-        y = self.y()
-        if x + self.width() > screen_geom.right():
-            x = max(screen_geom.left() + 10, screen_geom.right() - self.width() - 10)
-        if y + self.height() > screen_geom.bottom():
-            y = max(screen_geom.top() + 10, screen_geom.bottom() - self.height() - 10)
-        if x < screen_geom.left():
-            x = screen_geom.left() + 10
-        if y < screen_geom.top():
-            y = screen_geom.top() + 10
+        bubble_w = self.width()
+        bubble_h = self.height()
+
+        if getattr(self, '_user_dragged', False) and self._last_user_pos is not None:
+            x = self._last_user_pos.x()
+            y = self._last_user_pos.y()
+        else:
+            center_x = screen_geom.left() + (screen_geom.width() - bubble_w) // 2
+            x = center_x + 55
+            center_y = screen_geom.top() + (screen_geom.height() - bubble_h) // 2
+            y = max(screen_geom.top() + 20, center_y - 25)
+
+        if x + bubble_w > screen_geom.right() - 8:
+            x = max(screen_geom.left() + 8, screen_geom.right() - bubble_w - 8)
+        if y + bubble_h > screen_geom.bottom() - 8:
+            y = max(screen_geom.top() + 8, screen_geom.bottom() - bubble_h - 8)
+        if x < screen_geom.left() + 8:
+            x = screen_geom.left() + 8
+        if y < screen_geom.top() + 8:
+            y = screen_geom.top() + 8
         self.move(x, y)
 
     def on_global_scroll(self, x, y, dx, dy):

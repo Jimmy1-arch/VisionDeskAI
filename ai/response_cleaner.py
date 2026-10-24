@@ -8,15 +8,85 @@ def clean_response(text: str) -> str:
     if not text:
         return text
 
+    yt_tag = "[[YT_SUGGESTIONS_HTML]]"
+    if yt_tag in text:
+        parts = text.split(yt_tag, 1)
+        return clean_response(parts[0]) + yt_tag + parts[1]
+
     cleaned = text
     
-    # 1. Headings: Remove markdown heading hashes (# Heading -> Heading)
+    # 1. LaTeX Spacing commands: \, \: \; \! \quad \qquad \ 
+    cleaned = re.sub(r'\\(?:quad|qquad|[,;!\s])', ' ', cleaned)
+    
+    # 2. LaTeX text wrappers: \text{...}, \mathrm{...}, \mathbf{...}, \mathit{...}, etc.
+    cleaned = re.sub(r'\\(?:text|mathrm|mathbf|mathit|textbf|textit|operatorname)\{([^}]*)\}', r'\1', cleaned)
+    
+    # 3. Fractions \frac{a}{b} -> a/b
+    cleaned = re.sub(r'\\frac\{([^}]*)\}\{([^}]*)\}', r'\1/\2', cleaned)
+    
+    # 4. Roots \sqrt[n]{x} -> nth root of x, \sqrt{x} -> square root of x
+    cleaned = re.sub(r'\\sqrt\[([^\]]*)\]\{([^}]*)\}', r'\1-th root of \2', cleaned)
+    cleaned = re.sub(r'\\sqrt\{([^}]*)\}', r'square root of \1', cleaned)
+    cleaned = re.sub(r'\\sqrt\b', 'square root of ', cleaned)
+    
+    # 5. LaTeX / math delimiters \(, \), \[, \], $$, $
+    cleaned = re.sub(r'\\\(|\\\)', '', cleaned)
+    cleaned = re.sub(r'\\\[|\\\]', '', cleaned)
+    cleaned = re.sub(r'\$\$|\$', '', cleaned)
+    
+    # 6. Common LaTeX math symbols to Unicode
+    latex_symbols = {
+        r'\\times': '×',
+        r'\\cdot': '·',
+        r'\\approx': '≈',
+        r'\\pm': '±',
+        r'\\mp': '∓',
+        r'\\le(?:q)?': '≤',
+        r'\\ge(?:q)?': '≥',
+        r'\\neq': '≠',
+        r'\\sim': '~',
+        r'\\infty': '∞',
+        r'\\(?:degree|circ)': '°',
+        r'\\pi': 'π',
+        r'\\alpha': 'α',
+        r'\\beta': 'β',
+        r'\\theta': 'θ',
+        r'\\lambda': 'λ',
+        r'\\mu': 'µ',
+        r'\\sigma': 'σ',
+        r'\\to': '→',
+        r'\\rightarrow': '→',
+    }
+    for k, v in latex_symbols.items():
+        cleaned = re.sub(k + r'\b', v, cleaned)
+    
+    # 7. Superscripts like ^2 -> ², ^3 -> ³, etc.
+    superscripts = {'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻'}
+    def replace_sup(m):
+        inner = m.group(1) or m.group(2)
+        return ''.join(superscripts.get(c, c) for c in inner)
+    cleaned = re.sub(r'\^\{([0-9+-]+)\}', replace_sup, cleaned)
+    cleaned = re.sub(r'\^([0-9])', replace_sup, cleaned)
+
+    # 8. Unescape escaped characters: \* \_ \# \. \% \$ \& \{ \} \" \'
+    cleaned = re.sub(r'\\([*_.#%${}\[\]()\'\"])', r'\1', cleaned)
+    
+    # 9. Clean any remaining backslashes completely (convert Windows drive letters C:\ to C:/ first)
+    cleaned = re.sub(r'([A-Za-z]):\\', r'\1:/', cleaned)
+    cleaned = cleaned.replace('\\', '')
+    
+    # Fix spaces before punctuation (e.g. "m/s² ." -> "m/s².")
+    cleaned = re.sub(r'[ \t]+([.,;:!?])', r'\1', cleaned)
+    # Collapse multiple spaces while preserving line breaks
+    cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
+
+    # 10. Headings: Remove markdown heading hashes (# Heading -> Heading)
     cleaned = re.sub(r'(?m)^#{1,6}\s+', '', cleaned)
     
-    # 2. Standardize bullet points at start of line (* item or - item -> • item)
+    # 11. Standardize bullet points at start of line (* item or - item -> • item)
     cleaned = re.sub(r'(?m)^[\*\-]\s+', '• ', cleaned)
     
-    # 3. Math conversions
+    # 12. Math conversions (natural speech)
     cleaned = re.sub(r'\bsqrt\(([^)]+)\)', r'square root of \1', cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r'\bsqrt\s+([a-zA-Z0-9]+)', r'square root of \1', cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r'([a-zA-Z0-9_]+)(?:\^|\*\*)\s*2\b', r'\1 squared', cleaned)

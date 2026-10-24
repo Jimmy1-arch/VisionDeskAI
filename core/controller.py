@@ -81,6 +81,17 @@ class AIWorker(QThread):
             stream_callback=self.text_stream.emit,
             conversation_history=self.conversation_history
         )
+        
+        # Fetch youtube suggestions (aligned with question and follow-up context)
+        try:
+            from ai.youtube_suggestions import get_youtube_suggestions_html
+            q_text = self.question or result.get("user_query") or (self.current_task if self.current_task and not self.current_task.startswith("[") else "")
+            yt_html = get_youtube_suggestions_html(q_text, self.conversation_history, answer=result.get("answer", ""))
+            if yt_html:
+                result["answer"] = result.get("answer", "") + "[[YT_SUGGESTIONS_HTML]]" + yt_html
+        except Exception as e:
+            logger.error(f"Failed to attach YouTube suggestions in Cloud mode: {e}")
+            
         self.finished.emit(result)
 
 class AppController(QObject):
@@ -137,6 +148,8 @@ class AppController(QObject):
         
         self.input_box.submitted.connect(self.on_input_box_submitted)
         self.bubble.followup_submitted.connect(self.on_followup_submitted)
+        self.bubble.response_navigated.connect(self.on_bubble_response_navigated)
+        self.bubble.dismissed.connect(self.reset_to_idle)
         
         self.change_state(AppState.IDLE)
         
@@ -199,6 +212,10 @@ class AppController(QObject):
             
         logger.info("Text hotkey pressed. Switching to LISTENING state.")
         self.is_voice_mode = False
+        self.is_followup_query = False
+        self.conversation_history = []
+        if hasattr(self, 'bubble'):
+            self.bubble.reset_bubble(clear_history=True)
         self.change_state(AppState.LISTENING)
         
         # Show input box near the assistant
@@ -479,6 +496,15 @@ class AppController(QObject):
         logger.info(f"Follow-up question submitted from bubble: {question}")
         self.on_question_submitted(question, is_followup=True, pasted_image=pasted_image)
 
+    def on_bubble_response_navigated(self, idx: int, entry: dict):
+        logger.info(f"Navigated to response #{idx + 1}")
+        if "raw_answer" in entry and entry["raw_answer"]:
+            self._last_answer_text = entry["raw_answer"]
+        if "question" in entry and entry["question"]:
+            self.current_task = entry["question"]
+        if "conversation_history" in entry and entry["conversation_history"] is not None:
+            self.conversation_history = list(entry["conversation_history"])
+
     def on_question_submitted(self, question: str, is_followup: bool = False, pasted_image = None):
         """
         Triggered when a user submits a query (either via text input or voice recording).
@@ -496,10 +522,12 @@ class AppController(QObject):
         
         if not is_followup:
             self.conversation_history = []
+            if hasattr(self, 'bubble'):
+                self.bubble.clear_history()
         else:
             if hasattr(self, 'bubble') and self.bubble.isVisible():
                 self.target_pos = self.bubble.pos()
-                self.bubble.show_message("Thinking...", self.target_pos, question)
+                self.bubble.show_message("Thinking...", self.target_pos, question, is_followup=True)
 
         self.change_state(AppState.PROCESSING)
         
@@ -593,10 +621,12 @@ class AppController(QObject):
 
         if not is_followup:
             self.conversation_history = []
+            if hasattr(self, 'bubble'):
+                self.bubble.clear_history()
         else:
             if hasattr(self, 'bubble') and self.bubble.isVisible():
                 self.target_pos = self.bubble.pos()
-                self.bubble.show_message("Thinking...", self.target_pos, "Voice Follow-up")
+                self.bubble.show_message("Thinking...", self.target_pos, "Voice Follow-up", is_followup=True)
 
         self.change_state(AppState.PROCESSING)
         
@@ -669,7 +699,9 @@ class AppController(QObject):
         if text:
             # Strip coordinates if they start appearing so UI doesn't show raw brackets at end
             import re
-            clean_text = re.sub(r'\[\d*(?:,\s*\d*)*\]?', '', text).strip()
+            from ai.response_cleaner import clean_response
+            raw_text = re.sub(r'\[\d*(?:,\s*\d*)*\]?', '', text).strip()
+            clean_text = clean_response(raw_text)
             self._pending_bubble_text = clean_text
             self.bubble.show_message(clean_text, getattr(self, 'target_pos', self.assistant.pos()), getattr(self, 'current_task', None))
         
@@ -682,8 +714,10 @@ class AppController(QObject):
         logger.info(f"AI response received: {result}")
         self.change_state(AppState.ANSWERING)
         
+        from ai.response_cleaner import clean_response
         response_time_ms = int((time.time() - getattr(self, 'current_query_start', time.time())) * 1000)
-        answer_text = result.get("answer", "I couldn't find an answer.").strip()
+        raw_answer = result.get("answer", "I couldn't find an answer.").strip()
+        answer_text = clean_response(raw_answer)
         self._last_answer_text = answer_text  # store for QR share
         
         user_query = result.get("user_query")
@@ -760,18 +794,30 @@ class AppController(QObject):
             QTimer.singleShot(1000, self.continue_task)
             return
         
-        answer_text = result.get("answer", "I couldn't find an answer.").strip()
-        spoken_text = result.get("spoken_explanation", "").strip()
+        spoken_text = clean_response(result.get("spoken_explanation", "").strip())
         
         target_coords = result.get("target_coordinates")
         has_target = target_coords and target_coords != [0, 0, 0, 0]
         
+        # Extract YouTube suggestions suffix so it is strictly preserved on display
+        yt_tag = "[[YT_SUGGESTIONS_HTML]]"
+        yt_suffix = ""
+        if yt_tag in answer_text:
+            answer_text, yt_suffix = answer_text.split(yt_tag, 1)
+            yt_suffix = yt_tag + yt_suffix
+        elif yt_tag in raw_answer:
+            _, yt_suffix = raw_answer.split(yt_tag, 1)
+            yt_suffix = yt_tag + yt_suffix
+
         # If there is no specific UI element targeted on screen (e.g. general question, explanation, recap),
         # use the full detailed and structured spoken_explanation if it's richer than answer_text
         if not has_target and spoken_text and len(spoken_text) > len(answer_text):
             display_text = spoken_text
         else:
             display_text = answer_text
+        display_text = clean_response(display_text)
+        if yt_suffix:
+            display_text = display_text + yt_suffix
         copied_text = result.get("copied_text")
         show_clipboard_toast = result.get("show_clipboard_toast", False)
         
@@ -796,10 +842,6 @@ class AppController(QObject):
             if spoken_err:
                 self.tts.speak(spoken_err)
                 
-        self.bubble.show_message(display_text, self.target_pos, getattr(self, 'current_task', None), allow_followup=not is_error)
-        self.assistant.hide()
-        self._pending_bubble_text = None
-        
         if answer_text and not is_error:
             self.task_history.append(answer_text)
             if hasattr(self, 'current_task') and self.current_task:
@@ -810,6 +852,19 @@ class AppController(QObject):
                     self.conversation_history.append({"role": "assistant", "content": clean_history_answer})
                     if len(self.conversation_history) > 12:
                         self.conversation_history = self.conversation_history[-12:]
+            
+        self.bubble.show_message(
+            display_text, 
+            self.target_pos, 
+            getattr(self, 'current_task', None), 
+            allow_followup=not is_error,
+            conversation_history=list(self.conversation_history),
+            raw_answer=answer_text,
+            has_target=has_target,
+            is_followup=getattr(self, 'is_followup_query', False)
+        )
+        self.assistant.hide()
+        self._pending_bubble_text = None
             
         if self.is_red_mode:
             logger.info("Red mode active. Bypassing multi-step flow.")
@@ -929,7 +984,9 @@ class AppController(QObject):
         self.is_followup_query = False
         
         self.overlay.hide_highlight()
-        self.bubble.hide()
+        if hasattr(self, 'bubble'):
+            self.bubble.reset_bubble(clear_history=True)
+            self.bubble.hide()
         self.input_box.hide()
         self.clear_selection()
         self.change_state(AppState.IDLE)

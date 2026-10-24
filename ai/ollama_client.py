@@ -81,9 +81,8 @@ class LocalAIClient:
                 "Never repeat sentences, phrases, or analogies multiple times. "
                 "Do not produce repetitive filler or meta-commentary. Just provide the direct answer. "
                 "For follow-up questions, directly address what the user is asking in the context of previous conversation. Do NOT re-explain or regurgitate previous answers. "
-                "Never mention or describe your formatting choices. "
-                "Write math using plain, natural language or readable Unicode (e.g., 'square root of 16' or '√16', '5 squared' or '5²', '3 times 4' or '3 × 4', '1 divided by 2' or '1 ÷ 2', 'pi' or 'π'). "
-                "Your answer will be read aloud by TTS and shown in a formatted text bubble, so it must read completely naturally."
+                "CRITICAL FORMATTING: NEVER use backslashes or raw LaTeX math syntax (do NOT use \\(, \\), \\[, \\], \\text, \\frac, \\sqrt, \\,). Write math, formulas, and units using plain, natural language or readable Unicode (e.g., '9.8 m/s²' or '9.8 meters per second squared', 'square root of 16' or '√16', '5 squared' or '5²', '3 times 4' or '3 × 4', '1 divided by 2' or '1 ÷ 2', 'pi' or 'π'). "
+                "Your answer will be read aloud by TTS and shown in a formatted text bubble, so it must read completely naturally without any backslashes."
             )
             
             if is_pasted_image:
@@ -158,13 +157,13 @@ class LocalAIClient:
                 if cur == 0:
                     words = unspoken.strip().split()
                     m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
-                    if m and len(m.group(1).split()) >= 3:
+                    if m and len(m.group(1).split()) >= 7:
                         matched = m.group(0)
                         chunks.append(matched)
                         cur += len(matched)
                         unspoken = text[cur:]
-                    elif len(words) >= 6:
-                        first_words = ' '.join(words[:5])
+                    elif len(words) >= 10:
+                        first_words = ' '.join(words[:9])
                         idx = unspoken.find(first_words) + len(first_words)
                         chunk = unspoken[:idx]
                         chunks.append(chunk)

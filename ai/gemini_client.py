@@ -121,13 +121,13 @@ class GeminiClient:
                     if cur == 0:
                         words = unspoken.strip().split()
                         m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
-                        if m and len(m.group(1).split()) >= 3:
+                        if m and len(m.group(1).split()) >= 7:
                             matched = m.group(0)
                             chunks.append(matched)
                             cur += len(matched)
                             unspoken = text[cur:]
-                        elif len(words) >= 6:
-                            first_words = ' '.join(words[:5])
+                        elif len(words) >= 10:
+                            first_words = ' '.join(words[:9])
                             idx = unspoken.find(first_words) + len(first_words)
                             chunk = unspoken[:idx]
                             chunks.append(chunk)
@@ -144,6 +144,7 @@ class GeminiClient:
                             break
                     return chunks, cur
 
+                from ai.response_cleaner import clean_response
                 for chunk in response_stream:
                     if chunk.text:
                         full_text += chunk.text
@@ -153,7 +154,7 @@ class GeminiClient:
                                 current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
                                 new_chunks, spoken_char_len = extract_stream_chunks(current_spoken, spoken_char_len)
                                 for c in new_chunks:
-                                    clean_c = c.strip()
+                                    clean_c = clean_response(c).strip()
                                     if clean_c:
                                         stream_callback(re.sub(r'\.\s+', '.', clean_c))
                                     
@@ -163,10 +164,17 @@ class GeminiClient:
                         current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
                         if spoken_char_len < len(current_spoken):
                             rem = current_spoken[spoken_char_len:].strip()
-                            if rem:
-                                stream_callback(re.sub(r'\.\s+', '.', rem))
+                            clean_rem = clean_response(rem).strip()
+                            if clean_rem:
+                                stream_callback(re.sub(r'\.\s+', '.', clean_rem))
                 
-                return parse_ai_response(full_text)
+                parsed_res = parse_ai_response(full_text)
+                if isinstance(parsed_res, dict):
+                    if "answer" in parsed_res and isinstance(parsed_res["answer"], str):
+                        parsed_res["answer"] = clean_response(parsed_res["answer"])
+                    if "spoken_explanation" in parsed_res and isinstance(parsed_res["spoken_explanation"], str):
+                        parsed_res["spoken_explanation"] = clean_response(parsed_res["spoken_explanation"])
+                return parsed_res
             except Exception as e:
                 error_str = str(e).lower()
                 if attempt < max_retries - 1 and ("503" in error_str or "unavailable" in error_str or "429" in error_str or "resource_exhausted" in error_str or "11001" in error_str or "getaddrinfo" in error_str or "connection" in error_str or "timeout" in error_str):

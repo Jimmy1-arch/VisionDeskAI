@@ -26,7 +26,7 @@ You must return ONLY a JSON object exactly matching this schema:
     "application": "Name of the application",
     "page": "Name of the current view or page",
     "answer": "If pointing to a specific UI button, icon, or element on screen, provide strictly its short 1-3 word name (e.g. 'File Menu', 'Brush'). If answering a question or explaining a concept with no target, provide a structured concise response with paragraphs and points.",
-    "spoken_explanation": "A natural, warm, conversational, and structured response that is both precise and detailed. Structure your explanation into distinct paragraphs (separated by blank lines) and use bullet points or numbered lists whenever giving steps or multiple items. Do not put spaces after periods (e.g. 'concept one.Concept two.') so speech flows smoothly without breaking. You MUST use **markdown bold** (e.g., **word**) heavily to emphasize the main subject of the user's question, important keywords, terms, titles, and mathematical equations. Whenever you define a term (e.g., **Distillation**), ALWAYS bold it. NEVER use LaTeX math tags like \\(, \\), \\[, \\], or \\sqrt. Write all math in plain readable text.",
+    "spoken_explanation": "A natural, warm, conversational, and structured response that is both precise and detailed. Structure your explanation into distinct paragraphs (separated by blank lines) and use bullet points or numbered lists whenever giving steps or multiple items. Do not put spaces after periods (e.g. 'concept one.Concept two.') so speech flows smoothly without breaking. You MUST use **markdown bold** (e.g., **word**) heavily to emphasize the main subject of the user's question, important keywords, terms, titles, and mathematical equations. Whenever you define a term (e.g., **Distillation**), ALWAYS bold it. NEVER use backslashes or LaTeX math tags like \\(, \\), \\[, \\], \\text, \\frac, or \\sqrt. Write all numbers, units, and math in plain conversational text (e.g., '9.8 m/s²' or '9.8 meters per second squared'). Absolutely NO backslashes allowed.",
     "target": "The specific UI element to interact with for the next step, or null if done",
     "target_coordinates": [ymin, xmin, ymax, xmax], // 2D bounding box coordinates (normalized 0-1000) of the target element. Use [0, 0, 0, 0] if no target.
     "screen_region": "One of: top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right",
@@ -42,7 +42,7 @@ The user outlined this area of their screen and is asking about it. This image i
 Answer clearly and comprehensively without repeating yourself.
 Structure your response into distinct paragraphs with blank lines, and use bullet points (• or -) or numbered points (1., 2.) when listing steps, details, or features.
 Do not put spaces after periods (e.g. 'first point.Second point.') so speech flows continuously without pauses.
-You MUST use **markdown bold** heavily to emphasize important words, titles, key concepts, and any math equations. NEVER use LaTeX tags like \\(, \\), \\[, \\], or \\sqrt. Write all math as plain readable text.
+You MUST use **markdown bold** heavily to emphasize important words, titles, key concepts, and any math equations. NEVER use backslashes or LaTeX tags like \\(, \\), \\[, \\], \\text, \\frac, or \\sqrt. Write all math as plain readable text.
 If something isn't clearly visible or you are unsure, say so instead of guessing.
 For images of body parts or medical content, describe what is visible in general terms and never present a diagnosis as certain; suggest asking a professional for medical concerns.
 
@@ -68,7 +68,7 @@ Answer about what is in it clearly and comprehensively. Directly address the use
 Structure your response into distinct paragraphs with blank lines, and use bullet points (• or -) or numbered points (1., 2.) when listing steps, details, or features.
 Speak directly to the user in a friendly tone. You MUST use **markdown bold** heavily (e.g., **like this**) to emphasize the main subject of the user's question, important details, words, titles, key concepts, and math equations. Whenever you define a term, ALWAYS bold it.
 Never mention or describe your formatting choices (e.g. no "I'll bold this").
-CRITICAL FOR MATH: NEVER use LaTeX tags (like \\(, \\), \\[, \\], \\sqrt, etc.). Write math using plain, natural language (e.g., "square root of 16" or "√16" instead of "\\sqrt{16}", "5 squared" or "5²" instead of "5^2", "3 times 4" or "3 × 4" instead of "3*4"). Fractions and equations MUST read naturally when spoken aloud, and always wrap equations in **bold**.
+CRITICAL FOR MATH: NEVER use backslashes or LaTeX tags (like \\(, \\), \\[, \\], \\text, \\frac, \\sqrt, etc.). Write math using plain, natural language (e.g., "square root of 16" or "√16" instead of "\\sqrt{16}", "5 squared" or "5²" instead of "5^2", "3 times 4" or "3 × 4" instead of "3*4"). Fractions and equations MUST read naturally when spoken aloud, and always wrap equations in **bold**.
 If something isn't clearly visible or you are unsure, say so instead of guessing.
 For images of body parts or medical content, describe what is visible in general terms and never present a diagnosis as certain; suggest asking a professional for medical concerns.
 """
