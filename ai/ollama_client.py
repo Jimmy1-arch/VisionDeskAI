@@ -148,36 +148,44 @@ class LocalAIClient:
             spoken_char_len = 0
             import re
             
-            def extract_stream_chunks(text: str, offset: int) -> tuple[list[str], int]:
+            def extract_stream_chunks(text: str, offset: int, is_final: bool = False) -> tuple[list[str], int]:
                 unspoken = text[offset:]
                 if not unspoken:
                     return [], offset
                 chunks = []
                 cur = offset
-                if cur == 0:
-                    words = unspoken.strip().split()
-                    m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
-                    if m and len(m.group(1).split()) >= 7:
-                        matched = m.group(0)
-                        chunks.append(matched)
-                        cur += len(matched)
-                        unspoken = text[cur:]
-                    elif len(words) >= 10:
-                        first_words = ' '.join(words[:9])
-                        idx = unspoken.find(first_words) + len(first_words)
-                        chunk = unspoken[:idx]
-                        chunks.append(chunk)
-                        cur += len(chunk)
-                        unspoken = text[cur:]
+                pattern = re.compile(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?\n]+|:\s+)(\s+|$)', re.DOTALL)
+                
                 while unspoken:
-                    m = re.search(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?]+|\n+)(\s+|$)', unspoken)
-                    if m:
-                        matched = m.group(0)
-                        chunks.append(matched)
-                        cur += len(matched)
+                    accumulated = ""
+                    adv = 0
+                    rem = unspoken
+                    while rem:
+                        m = pattern.search(rem)
+                        if m:
+                            matched = m.group(0)
+                            accumulated += matched
+                            adv += len(matched)
+                            rem = unspoken[adv:]
+                            word_count = len(accumulated.strip().split())
+                            min_words = 6 if offset == 0 else 8
+                            if word_count >= min_words:
+                                break
+                        else:
+                            break
+                    
+                    min_words = 6 if offset == 0 else 8
+                    if accumulated and (len(accumulated.strip().split()) >= min_words or is_final):
+                        chunks.append(accumulated)
+                        cur += adv
                         unspoken = text[cur:]
+                    elif is_final and unspoken.strip():
+                        chunks.append(unspoken)
+                        cur += len(unspoken)
+                        unspoken = ""
                     else:
                         break
+                        
                 return chunks, cur
 
             for chunk in response:
@@ -214,21 +222,21 @@ class LocalAIClient:
                         ui_stream_callback(cleaned_current)
                         
                     if stream_callback:
-                        new_chunks, spoken_char_len = extract_stream_chunks(full_text, spoken_char_len)
+                        new_chunks, spoken_char_len = extract_stream_chunks(full_text, spoken_char_len, is_final=False)
                         for c in new_chunks:
                             clean_c = clean_response(c).strip()
                             if clean_c:
-                                stream_callback(re.sub(r'\.\s+', '.', clean_c))
+                                stream_callback(clean_c)
                             
                     if is_loop:
                         break
                             
-            if stream_callback and spoken_char_len < len(full_text):
-                remaining = full_text[spoken_char_len:].strip()
-                if remaining:
-                    clean_rem = clean_response(remaining).strip()
-                    if clean_rem:
-                        stream_callback(re.sub(r'\.\s+', '.', clean_rem))
+            if stream_callback:
+                new_chunks, spoken_char_len = extract_stream_chunks(full_text, spoken_char_len, is_final=True)
+                for c in new_chunks:
+                    clean_c = clean_response(c).strip()
+                    if clean_c:
+                        stream_callback(clean_c)
                         
             return {"answer": clean_response(full_text.strip()), "is_error": False, "is_task_complete": True}
             

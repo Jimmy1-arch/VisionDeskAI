@@ -45,7 +45,7 @@ class AIWorker(QThread):
     finished = Signal(dict)
     text_stream = Signal(str)
     
-    def __init__(self, client, image, question, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, conversation_history=None, parent=None):
+    def __init__(self, client, image, question, image_path=None, audio_bytes=None, current_task=None, previous_instruction=None, is_detailed_mode=False, active_app=None, conversation_history=None, is_selection_query=False, parent=None):
         super().__init__(parent)
         self.client = client
         self.image = image
@@ -57,6 +57,7 @@ class AIWorker(QThread):
         self.is_red_mode = is_detailed_mode
         self.active_app = active_app
         self.conversation_history = conversation_history or []
+        self.is_selection_query = is_selection_query
         
     def run(self):
         if self.image and self.image_path:
@@ -79,7 +80,8 @@ class AIWorker(QThread):
             self.active_app,
             audio_bytes=self.audio_bytes,
             stream_callback=self.text_stream.emit,
-            conversation_history=self.conversation_history
+            conversation_history=self.conversation_history,
+            is_selection_query=self.is_selection_query
         )
         
         # Fetch youtube suggestions (aligned with question and follow-up context)
@@ -132,6 +134,7 @@ class AppController(QObject):
         # Multi-turn conversation state
         self.conversation_history = []
         self.is_followup_query = False
+        self._pending_bubble_args = None
         
         # Initialize UI components
         screen = QGuiApplication.primaryScreen().geometry()
@@ -173,17 +176,41 @@ class AppController(QObject):
         self.tts.finished.connect(self.on_tts_finished)
         self.tts.started.connect(self.on_tts_started)
         
-        # Onboarding Tutorial
-        if not os.path.exists('.first_run_done'):
-            logger.info("First run detected. Starting Onboarding Tutorial.")
-            with open('.first_run_done', 'w') as f:
-                f.write('done')
-            # Trigger tutorial in 1 second
+        # Onboarding Tutorial: trigger if not yet completed, or if requested via --onboarding
+        import sys
+        if not os.path.exists('.onboarding_done') or '--onboarding' in sys.argv:
+            logger.info("Onboarding pending. Triggering onboarding voice greeting in 1 second...")
             QTimer.singleShot(1000, self.start_tutorial)
             
     def start_tutorial(self):
+        """
+        Personalized onboarding greeting that gives VisionDesk AI a warm, companion-like
+        feel (like Jarvis) while immediately teaching the user the core hotkeys.
+        """
+        logger.info("Starting onboarding voice greeting...")
+        try:
+            with open('.onboarding_done', 'w') as f:
+                f.write('done')
+        except Exception as e:
+            logger.warning(f"Failed to record onboarding status: {e}")
+
         self.is_voice_mode = False
-        self.on_question_submitted("I am a beginner. Teach me how to use Clicky by opening Notepad as a dummy task.")
+        cursor_pos = QCursor.pos()
+        self.target_pos = QPoint(cursor_pos.x() + 30, cursor_pos.y() + 30)
+        self.assistant.move(self.target_pos)
+        self.assistant.show()
+
+        spoken_greeting = (
+            "Hello! I am VisionDesk AI, your personal desktop companion. "
+            "Whenever you need help, hold Control Q to talk with me, or press Control Space to type. "
+            "You can also press Control Shift D to outline any area on your screen. "
+            "I am right here with you, ready whenever you are!"
+        )
+
+        self.bubble.hide()
+        self.change_state(AppState.IDLE)
+        logger.info(f"Speaking onboarding greeting: '{spoken_greeting[:50]}...'")
+        self.tts.speak(spoken_greeting)
         
     def change_state(self, state: AppState):
         """
@@ -317,16 +344,11 @@ class AppController(QObject):
         if hasattr(self.assistant, 'set_mode'):
             self.assistant.set_mode(self.app_mode == AppMode.LOCAL)
             
-        # Show a speech bubble and speak
+        # Voice announcement in background only (no on-screen speech bubble)
         mode_str = "Switched to Local mode" if self.app_mode == AppMode.LOCAL else "Switched to Cloud mode"
-        self.bubble.show_message(mode_str, self.target_pos)
-        self.assistant.hide()
-        
-        self.tts.speak_stream_start()
-        self.tts.speak_stream_append(mode_str)
-        self.tts.speak_stream_end()
-        
-        QTimer.singleShot(2000, lambda: [self.bubble.hide(), self.assistant.show()])
+        self.bubble.hide()
+        self.assistant.show()
+        self.tts.speak(mode_str)
             
     def on_abort_hotkey(self):
         logger.info("Abort hotkey pressed! Resetting to idle.")
@@ -437,6 +459,7 @@ class AppController(QObject):
     def on_help_hotkey(self):
         logger.info("Help hotkey pressed! Opening Help Window.")
         self.help_window = HelpWindow()
+        self.help_window.replay_tour_requested.connect(self.start_tutorial)
         self.help_window.show()
         
     def on_dismiss_hotkey(self):
@@ -567,7 +590,7 @@ class AppController(QObject):
             self.current_image_path = filepath
             
         is_selection = False
-        if self.app_mode == AppMode.LOCAL and self.active_selection_crop and not pasted_image:
+        if self.active_selection_crop and not pasted_image:
             image = self.active_selection_crop
             is_selection = True
             if not question.strip():
@@ -588,10 +611,10 @@ class AppController(QObject):
             "is_detailed_mode": self.is_red_mode,
             "active_app": active_app,
             "conversation_history": list(self.conversation_history),
+            "is_selection_query": is_selection,
             "parent": self
         }
         if self.app_mode == AppMode.LOCAL:
-            kwargs["is_selection_query"] = is_selection
             kwargs["is_pasted_image"] = bool(pasted_image)
             
         self.ai_worker = WorkerClass(**kwargs)
@@ -660,7 +683,7 @@ class AppController(QObject):
             self.current_image_path = filepath
             
         is_selection = False
-        if self.app_mode == AppMode.LOCAL and self.active_selection_crop:
+        if self.active_selection_crop:
             image = self.active_selection_crop
             is_selection = True
             self.clear_selection()
@@ -679,10 +702,9 @@ class AppController(QObject):
             "is_detailed_mode": self.is_red_mode,
             "active_app": active_app,
             "conversation_history": list(self.conversation_history),
+            "is_selection_query": is_selection,
             "parent": self
         }
-        if self.app_mode == AppMode.LOCAL:
-            kwargs["is_selection_query"] = is_selection
             
         self.ai_worker = WorkerClass(**kwargs)
         self.ai_worker.finished.connect(self.on_ai_finished)
@@ -810,8 +832,11 @@ class AppController(QObject):
             yt_suffix = yt_tag + yt_suffix
 
         # If there is no specific UI element targeted on screen (e.g. general question, explanation, recap),
-        # use the full detailed and structured spoken_explanation if it's richer than answer_text
-        if not has_target and spoken_text and len(spoken_text) > len(answer_text):
+        # use the full detailed and structured spoken_explanation if it's richer than answer_text,
+        # UNLESS answer_text contains formatted code blocks or diffs
+        if "```" in answer_text:
+            display_text = answer_text
+        elif not has_target and spoken_text and len(spoken_text) > len(answer_text):
             display_text = spoken_text
         else:
             display_text = answer_text
@@ -832,9 +857,6 @@ class AppController(QObject):
                 if show_clipboard_toast:
                     display_text += "\n\n❌ Couldn't copy to clipboard"
             
-        self._pending_bubble_text = display_text
-        self._pending_target_pos = self.target_pos
-        
         self.tts.speak_stream_end()
         
         if is_error:
@@ -853,18 +875,27 @@ class AppController(QObject):
                     if len(self.conversation_history) > 12:
                         self.conversation_history = self.conversation_history[-12:]
             
-        self.bubble.show_message(
-            display_text, 
-            self.target_pos, 
-            getattr(self, 'current_task', None), 
-            allow_followup=not is_error,
-            conversation_history=list(self.conversation_history),
-            raw_answer=answer_text,
-            has_target=has_target,
-            is_followup=getattr(self, 'is_followup_query', False)
-        )
-        self.assistant.hide()
-        self._pending_bubble_text = None
+        self._pending_bubble_args = {
+            "display_text": display_text, 
+            "target_pos": self.target_pos, 
+            "current_task": getattr(self, 'current_task', None), 
+            "allow_followup": not is_error,
+            "conversation_history": list(self.conversation_history),
+            "raw_answer": answer_text,
+            "has_target": has_target,
+            "is_followup": getattr(self, 'is_followup_query', False)
+        }
+        
+        # Synchronize response display with voice start:
+        # If voice is already speaking right now, or if it's an error/no-spoken response, display immediately.
+        spoken_explanation = result.get("spoken_explanation")
+        if self.tts.is_speaking() or is_error or not spoken_explanation:
+            self._display_pending_bubble()
+        else:
+            # Voice is preparing/synthesizing the first complete sentence chunk in the background.
+            # Hold in thinking state until TTS emits `started` so text bubble and voice begin synchronously with 0 delay.
+            # 1500ms safety timeout ensures display if audio network fails.
+            QTimer.singleShot(1500, self._display_pending_bubble)
             
         if self.is_red_mode:
             logger.info("Red mode active. Bypassing multi-step flow.")
@@ -947,11 +978,25 @@ class AppController(QObject):
             self.ai_worker.ui_stream.connect(self.on_ui_stream)
         self.ai_worker.start()
         
+    def _display_pending_bubble(self):
+        if not hasattr(self, '_pending_bubble_args') or not self._pending_bubble_args:
+            return
+        args = self._pending_bubble_args
+        self._pending_bubble_args = None
+        self.bubble.show_message(
+            args["display_text"], 
+            args["target_pos"], 
+            args["current_task"], 
+            allow_followup=args["allow_followup"],
+            conversation_history=args["conversation_history"],
+            raw_answer=args["raw_answer"],
+            has_target=args["has_target"],
+            is_followup=args["is_followup"]
+        )
+        self.assistant.hide()
+
     def on_tts_started(self):
-        if hasattr(self, '_pending_bubble_text') and self._pending_bubble_text:
-            self.bubble.show_message(self._pending_bubble_text, self._pending_target_pos)
-            self.assistant.hide()
-            self._pending_bubble_text = None
+        self._display_pending_bubble()
 
     def on_tts_finished(self):
         if self.state == AppState.ANSWERING:
@@ -968,6 +1013,7 @@ class AppController(QObject):
             
     def reset_to_idle(self):
         logger.info("Resetting to IDLE state.")
+        self._pending_bubble_args = None
         if self.click_listener and self.click_listener.isRunning():
             self.click_listener.stop()
             self.click_listener.wait()

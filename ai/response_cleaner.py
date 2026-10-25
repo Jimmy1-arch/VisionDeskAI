@@ -13,7 +13,27 @@ def clean_response(text: str) -> str:
         parts = text.split(yt_tag, 1)
         return clean_response(parts[0]) + yt_tag + parts[1]
 
-    cleaned = text
+    # Protect code blocks and inline code from destructive math/symbol replacements and space collapsing
+    code_blocks = []
+    def save_fenced_block(m):
+        idx = len(code_blocks)
+        full_block = m.group(0)
+        # Ensure it has closing fence if it was truncated or unclosed
+        if not full_block.rstrip().endswith("```"):
+            full_block = full_block.rstrip() + "\n```"
+        code_blocks.append(full_block)
+        return f"\n\n__CODE_BLOCK_PLACEHOLDER_{idx}__\n\n"
+
+    # Match fenced code blocks (```...``` or unclosed ```... at end of text)
+    cleaned = re.sub(r'```[^\n]*\n?.*?(?:```|$)', save_fenced_block, text, flags=re.DOTALL)
+
+    inline_codes = []
+    def save_inline_code(m):
+        idx = len(inline_codes)
+        inline_codes.append(m.group(0))
+        return f"__INLINE_CODE_PLACEHOLDER_{idx}__"
+
+    cleaned = re.sub(r'`[^`\n]+`', save_inline_code, cleaned)
     
     # 1. LaTeX Spacing commands: \, \: \; \! \quad \qquad \ 
     cleaned = re.sub(r'\\(?:quad|qquad|[,;!\s])', ' ', cleaned)
@@ -80,8 +100,8 @@ def clean_response(text: str) -> str:
     # Collapse multiple spaces while preserving line breaks
     cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
 
-    # 10. Headings: Remove markdown heading hashes (# Heading -> Heading)
-    cleaned = re.sub(r'(?m)^#{1,6}\s+', '', cleaned)
+    # 10. Headings: Convert markdown headings to bold titles (### Heading -> **Heading**)
+    cleaned = re.sub(r'(?m)^#{1,6}\s+(.+)$', r'**\1**', cleaned)
     
     # 11. Standardize bullet points at start of line (* item or - item -> • item)
     cleaned = re.sub(r'(?m)^[\*\-]\s+', '• ', cleaned)
@@ -138,4 +158,13 @@ def clean_response(text: str) -> str:
     cleaned = "\n".join(cleaned_paragraphs)
     # Collapse 3+ newlines into 2
     cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
+
+    # Restore inline code
+    for idx, incode in enumerate(inline_codes):
+        cleaned = cleaned.replace(f"__INLINE_CODE_PLACEHOLDER_{idx}__", incode)
+
+    # Restore fenced code blocks
+    for idx, block in enumerate(code_blocks):
+        cleaned = cleaned.replace(f"__CODE_BLOCK_PLACEHOLDER_{idx}__", block)
+
     return cleaned.strip()

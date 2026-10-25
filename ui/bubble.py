@@ -220,8 +220,16 @@ class SpeechBubble(QWidget):
         self.ask_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ask_btn.clicked.connect(self.on_ask_clicked)
         
+        self.copy_btn = QPushButton("Copy", self.action_row)
+        self.copy_btn.setFont(font)
+        self.copy_btn.setObjectName("CopyBtn")
+        self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_btn.setToolTip("Copy response to clipboard (Ctrl+C)")
+        self.copy_btn.clicked.connect(self.copy_response)
+        
         self.action_row_layout.addWidget(self.nav_container)
         self.action_row_layout.addWidget(self.ask_btn, 1)
+        self.action_row_layout.addWidget(self.copy_btn)
         
         self.nav_container.hide()
         self.bottom_layout.addWidget(self.action_row)
@@ -434,6 +442,24 @@ class SpeechBubble(QWidget):
             QPushButton#SendBtn:pressed {{
                 background-color: #CCCC00;
             }}
+            QPushButton#CopyBtn {{
+                background-color: rgba(18, 18, 18, 200);
+                color: #B0B0B0;
+                border: 1px solid rgba(45, 45, 45, 210);
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-family: Consolas, monospace;
+                font-size: 12px;
+                font-weight: normal;
+            }}
+            QPushButton#CopyBtn:hover {{
+                background-color: rgba(30, 30, 30, 220);
+                border: 1px solid {yellow_accent};
+                color: {yellow_accent};
+            }}
+            QPushButton#CopyBtn:pressed {{
+                background-color: rgba(45, 45, 45, 240);
+            }}
             QPushButton#CloseBtn {{
                 background-color: transparent;
                 color: #777777;
@@ -448,6 +474,7 @@ class SpeechBubble(QWidget):
             }}
         """
         self.ask_btn.setObjectName("AskBtn")
+        self.copy_btn.setObjectName("CopyBtn")
         self.send_btn.setObjectName("SendBtn")
         self.close_btn.setObjectName("CloseBtn")
         self.bottom_bar.setStyleSheet(bottom_style)
@@ -472,10 +499,6 @@ class SpeechBubble(QWidget):
         self.thinking_step = (self.thinking_step + 1) % len(THINKING_DOT_FRAMES)
         d1, d2, d3 = THINKING_DOT_FRAMES[self.thinking_step]
         formatted_text = f'<span style="color: #E0E0E0;">Thinking</span>&nbsp;&nbsp;{d1}&nbsp;{d2}&nbsp;{d3}'
-        if self.thinking_question:
-            import html
-            escaped_q = html.escape(self.thinking_question)
-            formatted_text = f'<span style="color: #FF5555; font-weight: bold;">{escaped_q}</span><br><br>{formatted_text}'
         self.current_formatted_text = formatted_text
         self.update_label_text()
 
@@ -503,6 +526,8 @@ class SpeechBubble(QWidget):
                 self.input_field.pasted_image = None
         if hasattr(self, 'bottom_bar'):
             self.bottom_bar.hide()
+        self._current_copy_text = None
+        self._reset_copy_btn()
         if clear_history:
             self.clear_history()
 
@@ -535,12 +560,7 @@ class SpeechBubble(QWidget):
             
             d1, d2, d3 = THINKING_DOT_FRAMES[0]
             formatted_text = f'<span style="color: #E0E0E0;">Thinking</span>&nbsp;&nbsp;{d1}&nbsp;{d2}&nbsp;{d3}'
-            calc_text = "Thinking   ..."
-            if question:
-                escaped_q = html.escape(question)
-                formatted_text = f'<span style="color: #FF5555; font-weight: bold;">{escaped_q}</span><br><br>{formatted_text}'
-                calc_text = f"{question}\n\nThinking   ..."
-            text = calc_text
+            text = "Thinking   ..."
         else:
             self.stop_thinking_animation()
             from ai.response_cleaner import clean_response
@@ -555,7 +575,30 @@ class SpeechBubble(QWidget):
                 text = clean_response(text)
                 self._has_yt = False
 
-            escaped_text = html.escape(text)
+            has_code = "```" in text or "`" in text
+            self._has_code = "```" in text
+            
+            # 1. Protect and format fenced code blocks (```lang ... ```)
+            code_blocks = []
+            def code_block_cb(m):
+                idx = len(code_blocks)
+                lang = (m.group(1) or "").strip()
+                code_content = m.group(2)
+                code_blocks.append((lang, code_content))
+                return f"___CODE_BLOCK_HTML_TOKEN_{idx}___"
+
+            text_for_formatting = re.sub(r'```([a-zA-Z0-9_-]*)\n?(.*?)(?:```|$)', code_block_cb, text, flags=re.DOTALL)
+
+            # 2. Protect inline code (`...`)
+            inline_codes = []
+            def inline_code_cb(m):
+                idx = len(inline_codes)
+                inline_codes.append(m.group(1))
+                return f"___INLINE_CODE_HTML_TOKEN_{idx}___"
+
+            text_for_formatting = re.sub(r'`([^`\n]+)`', inline_code_cb, text_for_formatting)
+
+            escaped_text = html.escape(text_for_formatting)
             # Dynamically highlight important keywords from the user's question
             if question:
                 import string
@@ -590,6 +633,69 @@ class SpeechBubble(QWidget):
             # Color important words yellow
             formatted_text = re.sub(r'\*\*(.*?)\*\*', r'<b style="color: #FFFF00;">\1</b>', formatted_text)
             
+            # Restore inline code with terminal styled code pill
+            for idx, incode in enumerate(inline_codes):
+                esc_in = html.escape(incode)
+                code_tag = f'<code style="background-color: #202020; color: #00FFCC; padding: 1px 5px; border: 1px solid #333333; border-radius: 3px; font-family: Consolas, monospace; font-size: 13px;">{esc_in}</code>'
+                formatted_text = formatted_text.replace(f"___INLINE_CODE_HTML_TOKEN_{idx}___", code_tag)
+
+            # Restore fenced code blocks with rich error and diff highlighting
+            for idx, (lang, content) in enumerate(code_blocks):
+                lines = content.rstrip().split('\n')
+                rendered_lines = []
+                for line in lines:
+                    stripped = line.lstrip()
+                    leading_count = len(line) - len(stripped)
+                    indent = "&nbsp;" * leading_count
+
+                    is_err = (
+                        stripped.startswith('- ') or 
+                        (stripped.startswith('-') and len(stripped) > 1 and not stripped.startswith('-->')) or 
+                        '# error' in line.lower() or 
+                        '# mistake' in line.lower() or 
+                        '// error' in line.lower() or
+                        '❌' in line
+                    )
+                    is_fix = (
+                        stripped.startswith('+ ') or 
+                        (stripped.startswith('+') and len(stripped) > 1) or 
+                        '# fix' in line.lower() or 
+                        '# correction' in line.lower() or 
+                        '// fix' in line.lower() or 
+                        '// correction' in line.lower() or
+                        '✓' in line
+                    )
+
+                    if is_err:
+                        if stripped.startswith('- '):
+                            code_part = html.escape(stripped[2:])
+                            esc_line = f'<b style="color: #FF5555;">-</b>&nbsp;{code_part}'
+                        elif stripped.startswith('-'):
+                            code_part = html.escape(stripped[1:])
+                            esc_line = f'<b style="color: #FF5555;">-</b>{code_part}'
+                        else:
+                            esc_line = html.escape(stripped)
+                        line_html = f'<div style="color: #FF6666; background-color: #381515; border-left: 3px solid #FF4444; padding: 2px 6px; margin: 1px 0; font-family: Consolas, monospace; font-size: 13px; font-weight: bold;">{indent}{esc_line}</div>'
+                    elif is_fix:
+                        if stripped.startswith('+ '):
+                            code_part = html.escape(stripped[2:])
+                            esc_line = f'<b style="color: #55FF55;">+</b>&nbsp;{code_part}'
+                        elif stripped.startswith('+'):
+                            code_part = html.escape(stripped[1:])
+                            esc_line = f'<b style="color: #55FF55;">+</b>{code_part}'
+                        else:
+                            esc_line = html.escape(stripped)
+                        line_html = f'<div style="color: #66FF66; background-color: #153815; border-left: 3px solid #33EE33; padding: 2px 6px; margin: 1px 0; font-family: Consolas, monospace; font-size: 13px; font-weight: bold;">{indent}{esc_line}</div>'
+                    else:
+                        esc_line = html.escape(stripped)
+                        line_html = f'<div style="color: #D4D4D4; padding: 1px 6px; margin: 1px 0; font-family: Consolas, monospace; font-size: 13px;">{indent}{esc_line}</div>'
+                    
+                    rendered_lines.append(line_html)
+
+                header = f'<div style="color: #888888; font-size: 11px; padding: 0 6px 4px 6px; border-bottom: 1px solid #282828; margin-bottom: 4px;">{html.escape(lang)}</div>' if lang else ''
+                block_html = f'<div style="background-color: #121212; border: 1px solid #333333; border-radius: 5px; padding: 6px 4px; margin: 6px 0;">{header}{"".join(rendered_lines)}</div>'
+                formatted_text = formatted_text.replace(f"___CODE_BLOCK_HTML_TOKEN_{idx}___", block_html)
+
             formatted_text += yt_html
             
             # Prepend question in red if provided
@@ -629,14 +735,26 @@ class SpeechBubble(QWidget):
             self.current_history_idx = len(self.history) - 1
             self.update_nav_controls()
         
-        # Configure bottom follow-up bar
+        if raw_answer:
+            self._current_copy_text = raw_answer.split("[[YT_SUGGESTIONS_HTML]]")[0].strip()
+        elif not is_thinking:
+            self._current_copy_text = text.split("[[YT_SUGGESTIONS_HTML]]")[0].strip()
+        else:
+            self._current_copy_text = None
+        self._reset_copy_btn()
+
+        # Configure bottom follow-up / action bar
         if hasattr(self, 'bottom_bar'):
-            if allow_followup:
+            if not is_thinking:
                 self.bottom_bar.show()
                 if hasattr(self, 'input_container'):
                     self.input_container.hide()
                     self.action_row.show()
                     self.input_field.clear()
+                if hasattr(self, 'ask_btn'):
+                    self.ask_btn.setVisible(allow_followup)
+                if hasattr(self, 'copy_btn'):
+                    self.copy_btn.show()
                 self.update_nav_controls()
             else:
                 self.bottom_bar.hide()
@@ -657,12 +775,16 @@ class SpeechBubble(QWidget):
             content_w = br.width() + 30
         
         has_yt = getattr(self, '_has_yt', False)
+        has_code = getattr(self, '_has_code', False) or "```" in text
         if is_thinking:
             optimal_width = min(max(content_w, 155), 320)
             max_height = 80
         elif has_yt:
             optimal_width = min(max(content_w, 420), 480)
             max_height = 420
+        elif has_code:
+            optimal_width = min(max(content_w, 380), 520)
+            max_height = 360
         elif allow_followup:
             optimal_width = min(max(content_w, 320), 460)
             max_height = 290
@@ -755,6 +877,8 @@ class SpeechBubble(QWidget):
             self.current_history_idx = idx
             entry = self.history[idx]
             self.stop_thinking_animation()
+            self._current_copy_text = entry.get("raw_answer") or entry.get("raw_text")
+            self._reset_copy_btn()
             self.current_formatted_text = entry["formatted_text"]
             self.update_label_text()
             self.update_nav_controls()
@@ -791,7 +915,51 @@ class SpeechBubble(QWidget):
             self.input_field.pasted_image = None
             self.hide_input()
 
+    def copy_response(self):
+        text_to_copy = getattr(self, '_current_copy_text', None)
+        if not text_to_copy and hasattr(self, 'history') and 0 <= self.current_history_idx < len(self.history):
+            text_to_copy = self.history[self.current_history_idx].get("raw_answer") or self.history[self.current_history_idx].get("raw_text")
+        
+        if not text_to_copy:
+            text_to_copy = self.text_label.text()
+
+        if text_to_copy:
+            import re
+            import pyperclip
+            clean = text_to_copy.split("[[YT_SUGGESTIONS_HTML]]")[0].strip()
+            if '<' in clean and '>' in clean:
+                clean = re.sub(r'<br\s*/?>', '\n', clean)
+                clean = re.sub(r'<[^>]+>', '', clean)
+                clean = clean.replace('&bull;', '•').replace('&nbsp;', ' ').replace('&quot;', '"').replace('&amp;', '&').replace('&lt;', '<').replace('&gt;', '>')
+            clean = clean.strip()
+            
+            try:
+                pyperclip.copy(clean)
+            except Exception:
+                pass
+            try:
+                clipboard = QGuiApplication.clipboard()
+                if clipboard:
+                    clipboard.setText(clean)
+            except Exception:
+                pass
+
+            # Visual feedback on copy button
+            if hasattr(self, 'copy_btn'):
+                self.copy_btn.setText("Copied")
+
+            # Revert button state after 1.8 seconds
+            QTimer.singleShot(1800, self._reset_copy_btn)
+
+    def _reset_copy_btn(self):
+        if hasattr(self, 'copy_btn'):
+            self.copy_btn.setText("Copy")
+
     def keyPressEvent(self, event: QKeyEvent):
+        if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() == Qt.Key.Key_C:
+            self.copy_response()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape:
             if self.input_container.isVisible():
                 self.hide_input()

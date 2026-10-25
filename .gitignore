@@ -23,6 +23,7 @@ Thumbs.db
 
 # App specific
 .first_run_done
+.onboarding_done
 
 # Database Images
 data/images/

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from google import genai
 from google.genai import types
-from ai.prompts import SYSTEM_PROMPT
+from ai.prompts import SYSTEM_PROMPT, SELECTION_SYSTEM_PROMPT
 from ai.parser import parse_ai_response
 from utils.config import ConfigManager
 from utils.logger import setup_logger
@@ -42,7 +42,7 @@ class GeminiClient:
         self.client = genai.Client(api_key=api_key)
         self.model_name = ConfigManager.get_api_key("GEMINI_MODEL") or "gemini-3.5-flash"
 
-    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None, audio_bytes: bytes = None, stream_callback=None, conversation_history: list = None) -> dict:
+    def ask_screen_question(self, image: Image.Image, question: str, current_task: str = None, previous_instruction = None, is_red_mode: bool = False, active_app: str = None, audio_bytes: bytes = None, stream_callback=None, conversation_history: list = None, is_selection_query: bool = False) -> dict:
         """
         Takes a screenshot (or webcam frame) and a user question, constructs a specialized
         prompt depending on the current mode and history, and fetches a response.
@@ -53,11 +53,13 @@ class GeminiClient:
         
         for attempt in range(max_retries):
             try:
-                logger.info(f"Sending question to Gemini: '{question}' (Attempt {attempt + 1})")
-                # Resize image to 1024x1024 to speed up API response while maintaining accuracy
-                image.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+                logger.info(f"Sending question to Gemini: '{question}' (Attempt {attempt + 1}, is_selection={is_selection_query})")
+                # Maintain sharp resolution (up to 2048) so small code fonts and UI text stay crystal clear
+                if max(image.size) > 2048:
+                    image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
                 
-                prompt = f"{SYSTEM_PROMPT}\n\n"
+                base_prompt = SELECTION_SYSTEM_PROMPT if is_selection_query else SYSTEM_PROMPT
+                prompt = f"{base_prompt}\n\n"
                 
                 if active_app and not is_red_mode:
                     prompt += f"CRITICAL CONTEXT: The user is currently using the application: '{active_app}'. Please interpret the screenshot and answer their question specifically in the context of this software.\n\n"
@@ -112,36 +114,44 @@ class GeminiClient:
                 spoken_char_len = 0
                 import re
                 
-                def extract_stream_chunks(text: str, offset: int) -> tuple[list[str], int]:
+                def extract_stream_chunks(text: str, offset: int, is_final: bool = False) -> tuple[list[str], int]:
                     unspoken = text[offset:]
                     if not unspoken:
                         return [], offset
                     chunks = []
                     cur = offset
-                    if cur == 0:
-                        words = unspoken.strip().split()
-                        m = re.search(r'^(.*?)([,;:\n]|\s+-\s+)\s*', unspoken)
-                        if m and len(m.group(1).split()) >= 7:
-                            matched = m.group(0)
-                            chunks.append(matched)
-                            cur += len(matched)
-                            unspoken = text[cur:]
-                        elif len(words) >= 10:
-                            first_words = ' '.join(words[:9])
-                            idx = unspoken.find(first_words) + len(first_words)
-                            chunk = unspoken[:idx]
-                            chunks.append(chunk)
-                            cur += len(chunk)
-                            unspoken = text[cur:]
+                    pattern = re.compile(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?\n]+|:\s+)(\s+|$)', re.DOTALL)
+                    
                     while unspoken:
-                        m = re.search(r'^(.*?(?<!\b\d)(?<!\b[A-Z][a-z]))([.!?]+|\n+)(\s+|$)', unspoken)
-                        if m:
-                            matched = m.group(0)
-                            chunks.append(matched)
-                            cur += len(matched)
+                        accumulated = ""
+                        adv = 0
+                        rem = unspoken
+                        while rem:
+                            m = pattern.search(rem)
+                            if m:
+                                matched = m.group(0)
+                                accumulated += matched
+                                adv += len(matched)
+                                rem = unspoken[adv:]
+                                word_count = len(accumulated.strip().split())
+                                min_words = 6 if offset == 0 else 8
+                                if word_count >= min_words:
+                                    break
+                            else:
+                                break
+                        
+                        min_words = 6 if offset == 0 else 8
+                        if accumulated and (len(accumulated.strip().split()) >= min_words or is_final):
+                            chunks.append(accumulated)
+                            cur += adv
                             unspoken = text[cur:]
+                        elif is_final and unspoken.strip():
+                            chunks.append(unspoken)
+                            cur += len(unspoken)
+                            unspoken = ""
                         else:
                             break
+                            
                     return chunks, cur
 
                 from ai.response_cleaner import clean_response
@@ -152,21 +162,21 @@ class GeminiClient:
                             match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
                             if match:
                                 current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
-                                new_chunks, spoken_char_len = extract_stream_chunks(current_spoken, spoken_char_len)
+                                new_chunks, spoken_char_len = extract_stream_chunks(current_spoken, spoken_char_len, is_final=False)
                                 for c in new_chunks:
                                     clean_c = clean_response(c).strip()
                                     if clean_c:
-                                        stream_callback(re.sub(r'\.\s+', '.', clean_c))
+                                        stream_callback(clean_c)
                                     
                 if stream_callback:
                     match = re.search(r'"spoken_explanation"\s*:\s*"((?:[^"\\]|\\.)*)', full_text)
                     if match:
                         current_spoken = match.group(1).replace('\\"', '"').replace('\\n', '\n')
-                        if spoken_char_len < len(current_spoken):
-                            rem = current_spoken[spoken_char_len:].strip()
-                            clean_rem = clean_response(rem).strip()
-                            if clean_rem:
-                                stream_callback(re.sub(r'\.\s+', '.', clean_rem))
+                        new_chunks, spoken_char_len = extract_stream_chunks(current_spoken, spoken_char_len, is_final=True)
+                        for c in new_chunks:
+                            clean_c = clean_response(c).strip()
+                            if clean_c:
+                                stream_callback(clean_c)
                 
                 parsed_res = parse_ai_response(full_text)
                 if isinstance(parsed_res, dict):

@@ -18,6 +18,7 @@ import pygame
 import edge_tts
 import aiohttp
 from PySide6.QtCore import QObject, Signal
+import wave
 from utils.logger import setup_logger
 
 # Monkey-patch aiohttp to globally disable SSL verification for edge-tts
@@ -32,12 +33,48 @@ aiohttp.TCPConnector.__init__ = _patched_init
 
 logger = setup_logger("TTSService")
 
+def _trim_audio_data(audio_data: bytes) -> bytes:
+    """
+    Trims leading and trailing dead silence produced by edge-tts (which adds ~1000ms trailing silence).
+    Keeps 35ms of natural acoustic decay, returning clean WAV bytes so transitions have zero pauses.
+    """
+    if not audio_data:
+        return audio_data
+    try:
+        decoded = miniaudio.decode(audio_data)
+        samples = np.array(decoded.samples, dtype=np.int16)
+        threshold = 300
+        non_silent = np.where(np.abs(samples) > threshold)[0]
+        if len(non_silent) == 0:
+            return audio_data
+
+        pad_start = int(decoded.sample_rate * 0.02 * decoded.nchannels)
+        first = max(0, non_silent[0] - pad_start)
+
+        pad_end = int(decoded.sample_rate * 0.035 * decoded.nchannels)
+        last = min(len(samples), non_silent[-1] + pad_end)
+
+        trimmed_samples = samples[first:last]
+        buf = io.BytesIO()
+        with wave.open(buf, 'wb') as wf:
+            wf.setnchannels(decoded.nchannels)
+            wf.setsampwidth(2)
+            wf.setframerate(decoded.sample_rate)
+            wf.writeframes(trimmed_samples.tobytes())
+        buf.seek(0)
+        return buf.getvalue()
+    except Exception as e:
+        logger.warning(f"Audio trim fallback to raw bytes: {e}")
+        return audio_data
+
 def prepare_text_for_voice(text: str) -> str:
     """
     Cleans and prepares text for edge-tts:
     - Strips LaTeX math, backslashes, and delimiters so TTS never says 'backslash'.
     - Converts math/unit symbols (e.g. m/s², ≈, ±, ×, °) into natural spoken English words.
-    - Removes spaces after periods (e.g. '. ' -> '.') to eliminate unnatural voice pauses and breaks.
+    - Replaces identifier dot notation (e.g. 'nums.length' -> 'nums dot length') to avoid sentence breaks.
+    - Softens mid-text sentence breaks between words to natural commas (e.g. 'word. Word' -> 'word, Word')
+      to create a rapid, unbroken, continuous flow without abrupt pauses or cadence drops.
     - Strips markdown asterisks, headings, and bullet symbols that shouldn't be read.
     """
     if not text:
@@ -83,8 +120,21 @@ def prepare_text_for_voice(text: str) -> str:
     # 5. Absolutely ensure ZERO backslashes remain
     t = t.replace('\\', ' ')
     
-    # 6. Remove space after periods to prevent edge-tts from inserting an unnatural pause/break
-    t = re.sub(r'\.\s+', '.', t)
+    # 6. Protect common abbreviations & decimals before flow smoothing
+    t = re.sub(r'(\d+)\.(\d+)', r'\1<DECIMAL>\2', t)
+    for abbr in ['e.g.', 'i.e.', 'vs.', 'etc.', 'mr.', 'mrs.', 'ms.', 'dr.', 'prof.']:
+        t = re.sub(re.escape(abbr), abbr.replace('.', '<ABBR>'), t, flags=re.IGNORECASE)
+
+    # 7. Convert dot-notation identifiers (e.g. nums.length, main.py, model.fit) to "dot"
+    t = re.sub(r'(\b[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)', r'\1 dot \2', t)
+
+    # 8. Soften mid-text sentence breaks between words into natural commas
+    # Eliminates abrupt sentence-drop stops and sudden pauses between "word. Word" or "word. word"
+    t = re.sub(r'([A-Za-z0-9\)])\.\s+([A-Za-z0-9\(])', r'\1, \2', t)
+
+    # Restore protected decimals and abbreviations
+    t = t.replace('<DECIMAL>', '.').replace('<ABBR>', '.')
+
     # Normalize spaces
     t = re.sub(r'\s+', ' ', t).strip()
     return t
@@ -208,7 +258,7 @@ class TTSService(QObject):
     async def _speak_continuous_coro(self, text: str, voice: str):
         """Synthesize the entire text as one seamless stream for maximum naturalness."""
         try:
-            communicate = edge_tts.Communicate(text, voice, rate="+15%")
+            communicate = edge_tts.Communicate(text, voice, rate="+25%")
             audio_data = b""
             async for chunk in communicate.stream():
                 if not self._is_active:
@@ -219,18 +269,20 @@ class TTSService(QObject):
             if not audio_data or not self._is_active:
                 return
 
+            trimmed_audio = _trim_audio_data(audio_data)
+
             # Compute RMS for volume animation
-            self._compute_rms(audio_data)
+            self._compute_rms(trimmed_audio)
             threading.Thread(target=self._run_rms_tracker, daemon=True).start()
 
             # Play audio seamlessly on dedicated channel
-            sound = pygame.mixer.Sound(io.BytesIO(audio_data))
+            sound = pygame.mixer.Sound(io.BytesIO(trimmed_audio))
             self._channel.play(sound)
             self.started.emit()
 
             # Wait until playback naturally completes
             while self._channel.get_busy() and self._is_active:
-                await asyncio.sleep(0.03)
+                await asyncio.sleep(0.02)
 
             if self._is_active:
                 self.volume_changed.emit(0.0)
@@ -240,6 +292,20 @@ class TTSService(QObject):
             logger.info("TTS continuous task cancelled (barge-in).")
         except Exception as e:
             logger.error(f"TTS Continuous Error: {e}")
+            if self._is_active:
+                try:
+                    logger.info("Falling back to local pyttsx3 voice for continuous speech...")
+                    sound = await self._synthesize_local_fallback(text)
+                    if sound and self._is_active:
+                        self._channel.play(sound)
+                        self.started.emit()
+                        while self._channel.get_busy() and self._is_active:
+                            await asyncio.sleep(0.02)
+                        if self._is_active:
+                            self.volume_changed.emit(0.0)
+                            self.finished.emit()
+                except Exception as ex:
+                    logger.error(f"Local voice fallback failed: {ex}")
         finally:
             self._is_active = False
 
@@ -247,7 +313,7 @@ class TTSService(QObject):
         """Offline fallback voice synthesis using pyttsx3."""
         import pyttsx3, tempfile, os
         engine = pyttsx3.init()
-        engine.setProperty('rate', 170)
+        engine.setProperty('rate', 195)
         with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
             tmp_path = f.name
         try:
@@ -270,8 +336,9 @@ class TTSService(QObject):
         try:
             wav_bytes = await self._loop.run_in_executor(None, self._pyttsx3_worker, text)
             if wav_bytes and self._is_active:
-                sound = pygame.mixer.Sound(io.BytesIO(wav_bytes))
-                self._loop.run_in_executor(None, self._compute_rms, wav_bytes)
+                trimmed_wav = _trim_audio_data(wav_bytes)
+                sound = pygame.mixer.Sound(io.BytesIO(trimmed_wav))
+                self._loop.run_in_executor(None, self._compute_rms, trimmed_wav)
                 return sound
         except Exception as e:
             logger.error(f"Failed to create fallback sound: {e}")
@@ -282,7 +349,7 @@ class TTSService(QObject):
     async def _prewarm(self, voice: str):
         """Pre-warm DNS and TLS connection to Microsoft Edge-TTS in background."""
         try:
-            communicate = edge_tts.Communicate('.', voice, rate="+15%", connect_timeout=3, receive_timeout=5)
+            communicate = edge_tts.Communicate('.', voice, rate="+25%", connect_timeout=3, receive_timeout=5)
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
                     break
@@ -330,8 +397,8 @@ class TTSService(QObject):
         try:
             pending_tasks_queue = asyncio.Queue()
             audio_queue = asyncio.Queue()
-            # Semaphore(1) ensures only 1 active WebSocket connects at a time, preventing Bing rate-limiting/timeouts
-            fetch_semaphore = asyncio.Semaphore(1)
+            # Semaphore(2) allows pre-fetching the next chunk in parallel while playing
+            fetch_semaphore = asyncio.Semaphore(2)
 
             async def fetch_audio(text_chunk: str) -> pygame.mixer.Sound | None:
                 if not self._is_active or not text_chunk.strip():
@@ -345,7 +412,7 @@ class TTSService(QObject):
                             return None
                         try:
                             communicate = edge_tts.Communicate(
-                                text_chunk, voice, rate="+15%",
+                                text_chunk, voice, rate="+25%",
                                 connect_timeout=3, receive_timeout=12
                             )
                             async for chunk in communicate.stream():
@@ -358,12 +425,13 @@ class TTSService(QObject):
                         except Exception as ex:
                             logger.warning(f"TTS fetch retry {attempt+1}: {ex}")
                             if attempt < retries - 1:
-                                await asyncio.sleep(0.1)
+                                await asyncio.sleep(0.05)
 
                 if audio_data and self._is_active:
                     try:
-                        sound = pygame.mixer.Sound(io.BytesIO(audio_data))
-                        self._loop.run_in_executor(None, self._compute_rms, audio_data)
+                        trimmed_audio = _trim_audio_data(audio_data)
+                        sound = pygame.mixer.Sound(io.BytesIO(trimmed_audio))
+                        self._loop.run_in_executor(None, self._compute_rms, trimmed_audio)
                         return sound
                     except Exception as ex:
                         logger.error(f"Failed to create sound from audio chunk: {ex}")
@@ -379,9 +447,18 @@ class TTSService(QObject):
 
             # Producer task: reads incoming text chunks and queues fetch tasks
             async def producer():
+                pending_buffer = []
+                is_first_chunk = True
                 while self._is_active:
                     sentence = await self._sentence_queue.get()
                     if sentence is None:
+                        # Flush any remaining buffered text
+                        if pending_buffer:
+                            combined = " ".join(pending_buffer).strip()
+                            clean_combined = prepare_text_for_voice(combined)
+                            if clean_combined and self._is_active:
+                                task = asyncio.create_task(fetch_audio(clean_combined))
+                                await pending_tasks_queue.put(task)
                         await pending_tasks_queue.put(None)
                         break
 
@@ -389,11 +466,21 @@ class TTSService(QObject):
                     if not clean_sentence:
                         continue
 
-                    # If chunk is reasonable length (<= 250 chars), synthesize directly
-                    if len(clean_sentence) <= 250:
-                        sub_sentences = [clean_sentence]
+                    pending_buffer.append(clean_sentence)
+                    total_words = sum(len(s.split()) for s in pending_buffer)
+                    min_words = 6 if is_first_chunk else 8
+                    if total_words < min_words:
+                        # Buffer small fragments so they don't produce tiny audio clips with gaps
+                        continue
+
+                    is_first_chunk = False
+                    combined_chunk = " ".join(pending_buffer).strip()
+                    pending_buffer = []
+
+                    if len(combined_chunk) <= 350:
+                        sub_sentences = [combined_chunk]
                     else:
-                        sub_sentences = smart_split_sentences(clean_sentence)
+                        sub_sentences = smart_split_sentences(combined_chunk)
 
                     for sub in sub_sentences:
                         if not self._is_active:
@@ -442,11 +529,11 @@ class TTSService(QObject):
 
                     # Wait until the active sound transitions to the queued sound
                     while self._channel.get_queue() is not None and self._is_active:
-                        await asyncio.sleep(0.015)
+                        await asyncio.sleep(0.008)
 
             # Wait for remaining audio in channel to finish
             while self._channel.get_busy() and self._is_active:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.015)
 
             producer_task.cancel()
             distributor_task.cancel()

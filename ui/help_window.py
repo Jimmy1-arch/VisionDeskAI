@@ -1,11 +1,13 @@
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextBrowser
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextBrowser, QPushButton
+from PySide6.QtCore import Qt, Signal
 
 class HelpWindow(QDialog):
+    replay_tour_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("VisionDeskAI - Help & Hotkeys Guide")
-        self.resize(650, 600)
+        self.resize(650, 640)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint | Qt.WindowType.WindowCloseButtonHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         
@@ -99,3 +101,25 @@ class HelpWindow(QDialog):
         """
         
         self.browser.setHtml(html)
+        
+        self.replay_btn = QPushButton("🎙️ Replay Voice Introduction Tour")
+        self.replay_btn.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1a73e8, stop:1 #4285f4);
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 10px 18px;
+                border-radius: 6px;
+                border: none;
+            }
+            QPushButton:hover {
+                background: #1765cc;
+            }
+        """)
+        self.replay_btn.clicked.connect(self._on_replay_clicked)
+        layout.addWidget(self.replay_btn)
+
+    def _on_replay_clicked(self):
+        self.replay_tour_requested.emit()
+        self.close()
