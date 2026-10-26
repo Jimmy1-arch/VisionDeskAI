@@ -198,10 +198,8 @@ class AppController(QObject):
         self.change_state(AppState.IDLE)
 
         spoken_greeting = (
-            "Hi! I am VisionDesk AI, your personal desktop assistant. "
-            "I am ready whenever you need me. "
-            "Hold Control Q to talk with me, press Control Space to type, "
-            "or press Control Shift D to draw around any area on your screen. "
+            "Hi! I am VisionDesk AI, your personal desktop companion. "
+            "I am always on and ready whenever you need me. "
             "How can I help you today?"
         )
 
