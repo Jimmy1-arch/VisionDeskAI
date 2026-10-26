@@ -250,6 +250,43 @@ class TTSService(QObject):
 
         self.volume_changed.emit(0.0)
 
+    def play_file(self, file_path: str) -> bool:
+        """
+        Instantly plays a pre-cached local audio file (e.g. startup greeting)
+        with zero network latency and full volume/animation tracking.
+        """
+        import os
+        if not os.path.exists(file_path):
+            return False
+        try:
+            self.stop()
+            with open(file_path, 'rb') as f:
+                trimmed_audio = f.read()
+            if not trimmed_audio:
+                return False
+
+            self._is_active = True
+            self._compute_rms(trimmed_audio)
+            threading.Thread(target=self._run_rms_tracker, daemon=True).start()
+
+            sound = pygame.mixer.Sound(io.BytesIO(trimmed_audio))
+            self._channel.play(sound)
+            self.started.emit()
+
+            async def _wait_finish():
+                while self._channel.get_busy() and self._is_active:
+                    await asyncio.sleep(0.02)
+                if self._is_active:
+                    self.volume_changed.emit(0.0)
+                    self.finished.emit()
+                    self._is_active = False
+
+            asyncio.run_coroutine_threadsafe(_wait_finish(), self._loop)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to play cached audio file: {e}")
+            return False
+
     def is_speaking(self):
         return self._is_active and self._channel.get_busy()
 

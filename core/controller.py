@@ -143,6 +143,9 @@ class AppController(QObject):
         screen = QGuiApplication.primaryScreen().geometry()
         
         self.assistant = AssistantWidget()
+        cursor_pos = QCursor.pos()
+        self.target_pos = QPoint(cursor_pos.x() + 30, cursor_pos.y() + 30)
+        self.assistant.move(self.target_pos)
         self.assistant.show()
         
         self.overlay = OverlayWidget(screen)
@@ -179,16 +182,16 @@ class AppController(QObject):
         self.tts.finished.connect(self.on_tts_finished)
         self.tts.started.connect(self.on_tts_started)
         
-        # Startup voice introduction: plays whenever the program launches
-        logger.info("Triggering startup voice greeting in 800ms...")
-        QTimer.singleShot(800, self.start_tutorial)
+        # Instant startup voice introduction: plays immediately along with appearance
+        logger.info("Triggering instant startup voice greeting...")
+        QTimer.singleShot(0, self.start_tutorial)
             
     def start_tutorial(self):
         """
-        Personalized startup greeting that gives VisionDesk AI a warm, companion-like
-        feel (like Jarvis) every time it launches, reminding the user of the core hotkeys.
+        Instant startup greeting that plays the cached intro voice immediately
+        as Clicky appears right at the cursor, with zero perceptible delay.
         """
-        logger.info("Starting startup voice greeting...")
+        logger.info("Starting instant startup voice greeting...")
         self.is_voice_mode = False
         cursor_pos = QCursor.pos()
         self.target_pos = QPoint(cursor_pos.x() + 30, cursor_pos.y() + 30)
@@ -197,6 +200,13 @@ class AppController(QObject):
         self.bubble.hide()
         self.change_state(AppState.IDLE)
 
+        intro_file = os.path.join("data", "intro_greeting.wav")
+        if os.path.exists(intro_file):
+            logger.info("Playing zero-latency cached intro greeting...")
+            if self.tts.play_file(intro_file):
+                return
+
+        # Fallback if cached file is not present
         spoken_greeting = (
             "Hi! I am VisionDesk AI, your personal desktop companion. "
             "I am always on and ready whenever you need me. "
