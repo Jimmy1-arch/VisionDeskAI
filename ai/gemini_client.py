@@ -92,10 +92,18 @@ class GeminiClient:
                         prompt += f"{role_label}: {turn.get('content')}\n"
                     prompt += "\nPlease answer the user's latest question directly within the context of the conversation above. CRITICAL: Do NOT repeat previous answers or explanations from the session history. Address the new follow-up question directly, clearly, and without repetition.\n"
 
+                if is_selection_query:
+                    prompt += "CRITICAL FOCUS: The user drew a freehand loop (outlined in red) around a specific item/area. Answer EXCLUSIVELY regarding the content inside the red loop, ignoring everything outside it.\n\n"
+
                 if audio_bytes:
                     prompt += "\nCRITICAL: The user has provided an AUDIO clip of their voice instead of text. Please TRANSCRIBE what they said and put it in the `user_query` field in the JSON response, then answer their question based on the audio and the screenshot."
+                    if is_selection_query:
+                        prompt += " Address ONLY the content located inside the red freehand loop area."
                 else:
-                    prompt += f"\nUser Question/Task: {question}"
+                    if is_selection_query:
+                        prompt += f"\nUser Question/Task: Focus ONLY on the area inside the drawn red loop: {question}"
+                    else:
+                        prompt += f"\nUser Question/Task: {question}"
                 
                 req_contents = [prompt, image]
                 if audio_bytes:

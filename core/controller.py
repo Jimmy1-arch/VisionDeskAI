@@ -7,6 +7,7 @@ handles UI interactions, captures the screen, and communicates with the AI backe
 import os
 from PySide6.QtCore import QObject, QTimer, QPoint, QRect, QThread, Signal
 from PySide6.QtGui import QGuiApplication, QCursor
+from PySide6.QtWidgets import QApplication
 from ui.assistant import AssistantWidget
 from ui.overlay import OverlayWidget
 from ui.bubble import SpeechBubble
@@ -127,6 +128,8 @@ class AppController(QObject):
         self.active_selection_crop = None
         self.active_selection_hint = ""
         self.selection_overlays = []
+        self.last_selection_crop = None
+        self.is_selection_session = False
         self.selection_timer = QTimer()
         self.selection_timer.setSingleShot(True)
         self.selection_timer.timeout.connect(self.clear_selection)
@@ -375,12 +378,6 @@ class AppController(QObject):
                 self.bubble.set_mode(self.is_red_mode)
         
     def on_selection_hotkey(self):
-        if self.app_mode != AppMode.LOCAL:
-            self.bubble.show_message("Draw to Ask works in Local Mode. Press Ctrl+Shift+L.", self.target_pos)
-            self.assistant.hide()
-            QTimer.singleShot(3000, lambda: [self.bubble.hide(), self.assistant.show()])
-            return
-            
         if self.is_red_mode:
             self.bubble.show_message("Draw to Ask works on screen only.", self.target_pos)
             self.assistant.hide()
@@ -391,6 +388,14 @@ class AppController(QObject):
             # Toggle off
             self.clear_selection()
             return
+
+        # Hide any active speech bubble or input box BEFORE capturing screens
+        # so Clicky's own UI buttons do not appear in the screenshot
+        if hasattr(self, 'bubble') and self.bubble.isVisible():
+            self.bubble.hide()
+        if hasattr(self, 'input_box') and self.input_box.isVisible():
+            self.input_box.hide()
+        QApplication.processEvents()
 
         self.assistant.is_red_mode = True
         self.assistant.update()
@@ -424,6 +429,17 @@ class AppController(QObject):
                 self.active_selection_hint = hint
                 self.selection_timer.start(60000) # Expire in 60s
                 
+                # Position target_pos near the selection center
+                try:
+                    screens = QGuiApplication.screens()
+                    if screen_index < len(screens) and points:
+                        geom = screens[screen_index].geometry()
+                        center_x = (min(p[0] for p in points) + max(p[0] for p in points)) / 2
+                        center_y = max(p[1] for p in points) + 15
+                        self.target_pos = QPoint(geom.x() + int(center_x), geom.y() + int(center_y))
+                except Exception:
+                    pass
+
                 self.bubble.show_message("Got it, ask me about it", self.target_pos)
                 self.assistant.hide()
                 QTimer.singleShot(2500, lambda: [self.bubble.hide(), self.assistant.show()])
@@ -583,19 +599,27 @@ class AppController(QObject):
             self.prefetched_app = None
             self.prefetched_monitor = None
             
+        is_selection = False
+        if self.active_selection_crop and not pasted_image:
+            image = self.active_selection_crop
+            is_selection = True
+            self.last_selection_crop = self.active_selection_crop
+            self.is_selection_session = True
+            if not question.strip():
+                question = "What is this? Explain briefly."
+            self.clear_selection()
+        elif is_followup and getattr(self, 'is_selection_session', False) and getattr(self, 'last_selection_crop', None) and not pasted_image:
+            image = self.last_selection_crop
+            is_selection = True
+        elif not is_followup:
+            self.is_selection_session = False
+            self.last_selection_crop = None
+
         if image:
             # Generate filepath but don't save synchronously to prevent lag
             filename = f"img_{int(time.time())}.png"
             filepath = os.path.join("data", "images", filename)
             self.current_image_path = filepath
-            
-        is_selection = False
-        if self.active_selection_crop and not pasted_image:
-            image = self.active_selection_crop
-            is_selection = True
-            if not question.strip():
-                question = "What is this? Explain briefly."
-            self.clear_selection()
         
         # Run AI in background thread
         WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
@@ -677,16 +701,24 @@ class AppController(QObject):
             self.prefetched_app = None
             self.prefetched_monitor = None
             
-        if image:
-            filename = f"img_{int(time.time())}.png"
-            filepath = os.path.join("data", "images", filename)
-            self.current_image_path = filepath
-            
         is_selection = False
         if self.active_selection_crop:
             image = self.active_selection_crop
             is_selection = True
+            self.last_selection_crop = self.active_selection_crop
+            self.is_selection_session = True
             self.clear_selection()
+        elif is_followup and getattr(self, 'is_selection_session', False) and getattr(self, 'last_selection_crop', None):
+            image = self.last_selection_crop
+            is_selection = True
+        elif not is_followup:
+            self.is_selection_session = False
+            self.last_selection_crop = None
+
+        if image:
+            filename = f"img_{int(time.time())}.png"
+            filepath = os.path.join("data", "images", filename)
+            self.current_image_path = filepath
         
         WorkerClass = LocalAIWorker if self.app_mode == AppMode.LOCAL else AIWorker
         client = self.local_ai_client if self.app_mode == AppMode.LOCAL else self.ai_client

@@ -100,10 +100,10 @@ class LocalAIClient:
                     " You are answering a general question. You do not have access to the screen for this query."
                 )
                 
-        # Fast TTFT for selection queries
+        # Generous token limit for complete explanations
         num_predict = 1024
         if is_selection_query:
-            num_predict = 150
+            num_predict = 512
 
         from ai.response_cleaner import clean_response
 
@@ -121,7 +121,13 @@ class LocalAIClient:
                         "content": cleaned_content
                     })
 
-        messages.append({"role": "user", "content": prompt})
+        user_prompt = prompt
+        if is_selection_query:
+            prefix = "Focus ONLY on the area enclosed inside the drawn red loop (ignore everything outside the loop):\n"
+            if not user_prompt.startswith(prefix):
+                user_prompt = f"{prefix}{user_prompt}"
+
+        messages.append({"role": "user", "content": user_prompt})
         
         if use_vision and image_bytes:
             b64_img = base64.b64encode(image_bytes).decode('utf-8')

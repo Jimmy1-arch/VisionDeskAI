@@ -313,7 +313,7 @@ Once the app is running in the background, use these global hotkeys from anywher
 | `Ctrl + Shift + Space` | **Focus Mode** | Brings the assistant into focus or minimizes it. |
 | `Ctrl + Shift + C` | **Toggle Red Mode** | Switches to physical webcam interaction mode. |
 | `Ctrl + Shift + L` | **Toggle Local Mode** | Switches to 100% offline local model execution via Ollama (`qwen2.5vl:3b`). |
-| `Ctrl + Shift + D` | **Draw to Ask** | (Local Mode Only) Draw a freehand loop on your screen to crop an area and ask about it. |
+| `Ctrl + Shift + D` | **Draw to Ask** | Draw a freehand loop on your screen to isolate an area and ask specifically about it (dimming surrounding context). |
 | `Ctrl + Shift + Q` | **Universal QR Share** | Opens the QR Share window to transfer text/links between PC and smartphone clipboard. |
 | `Ctrl + H` | **View History** | Opens the interaction history browser window to view past sessions. |
 | `Ctrl + /` | **Help Guide** | Opens the help guide window to view hotkeys and modes. |

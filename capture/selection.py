@@ -1,4 +1,4 @@
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 import math
 
 def process_selection(points, overlay_size, screenshot):
@@ -11,7 +11,7 @@ def process_selection(points, overlay_size, screenshot):
         screenshot: PIL Image of the full physical monitor capture.
         
     Returns:
-        crop_img: The padded, clamped, and scaled crop PIL Image.
+        crop_img: The cropped PIL Image isolating the freehand loop area (dimming the outside and outlining the loop in red).
         annotated_img: The full screenshot PIL Image with the red stroke drawn.
         location_hint: A string describing the approximate screen region.
     """
@@ -37,8 +37,8 @@ def process_selection(points, overlay_size, screenshot):
     box_w = max_x - min_x
     box_h = max_y - min_y
 
-    # Calculate padding: 15% of the larger side, minimum 24px
-    padding = max(24, int(max(box_w, box_h) * 0.15))
+    # Moderate padding (5% or min 16px) so we don't capture large irrelevant screen sections
+    padding = max(16, int(max(box_w, box_h) * 0.05))
 
     # Clamp with padding to frame boundaries
     crop_min_x = max(0, min_x - padding)
@@ -50,34 +50,66 @@ def process_selection(points, overlay_size, screenshot):
     if crop_max_x <= crop_min_x or crop_max_y <= crop_min_y:
         return None, None, ""
 
-    # Crop the image
-    crop_img = screenshot.crop((crop_min_x, crop_min_y, crop_max_x, crop_max_y))
+    # Crop the raw region
+    raw_crop = screenshot.crop((crop_min_x, crop_min_y, crop_max_x, crop_max_y))
+    if raw_crop.mode != "RGB":
+        raw_crop = raw_crop.convert("RGB")
+    crop_w, crop_h = raw_crop.size
 
-    # Scale the crop if necessary
-    crop_w, crop_h = crop_img.size
-    longer_side = max(crop_w, crop_h)
+    # Map physical points into crop coordinates
+    crop_points = [(x - crop_min_x, y - crop_min_y) for x, y in phys_points]
 
+    # Create polygon mask for the enclosed freehand loop
+    mask = Image.new('L', (crop_w, crop_h), 0)
+    mask_draw = ImageDraw.Draw(mask)
+    if len(crop_points) >= 3:
+        mask_draw.polygon(crop_points, fill=255)
+    else:
+        mask_draw.rectangle([0, 0, crop_w, crop_h], fill=255)
+
+    # Heavily blur the surrounding area outside the enclosed loop
+    # GaussianBlur radius (25-40px) completely defocusses and obliterates background distractions
+    blur_radius = max(25, int(max(crop_w, crop_h) * 0.04))
+    blurred_background = raw_crop.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+
+    # Also dim the blurred background (0.40 brightness) so the enclosed region pops with high contrast
+    enhancer = ImageEnhance.Brightness(blurred_background)
+    surrounding_crop = enhancer.enhance(0.40)
+
+    # Composite:
+    # Inside enclosed loop: 100% sharp, pristine, unblurred original image
+    # Outside enclosed loop: heavily blurred and dimmed surrounding background
+    crop_img = Image.composite(raw_crop, surrounding_crop, mask)
+
+    # Draw the distinct red outline stroke directly along the freehand loop on the crop
+    draw_crop = ImageDraw.Draw(crop_img)
+    stroke_width = max(3, int(4 * max(scale_x, scale_y)))
+    if len(crop_points) > 1:
+        for i in range(len(crop_points) - 1):
+            draw_crop.line([crop_points[i], crop_points[i+1]], fill="red", width=stroke_width, joint="curve")
+        draw_crop.line([crop_points[-1], crop_points[0]], fill="red", width=stroke_width, joint="curve")
+
+    # Scale the crop if necessary (maintain sharp readability between 512 and 1024)
+    longer_side = max(crop_img.size)
     if longer_side < 512:
         scale = 512 / longer_side
-        new_w, new_h = int(crop_w * scale), int(crop_h * scale)
+        new_w, new_h = int(crop_img.size[0] * scale), int(crop_img.size[1] * scale)
         crop_img = crop_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
     elif longer_side > 1024:
         scale = 1024 / longer_side
-        new_w, new_h = int(crop_w * scale), int(crop_h * scale)
+        new_w, new_h = int(crop_img.size[0] * scale), int(crop_img.size[1] * scale)
         crop_img = crop_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
     # Draw the red outline on the full screenshot (make a copy)
     annotated_img = screenshot.copy()
+    if annotated_img.mode != "RGB":
+        annotated_img = annotated_img.convert("RGB")
     draw = ImageDraw.Draw(annotated_img)
-    # Connect the points to form a closed loop
     if len(phys_points) > 1:
-        # Stroke width scales with DPI, base 4px
-        stroke_width = max(2, int(4 * max(scale_x, scale_y)))
-        # Draw lines between consecutive points
+        stroke_width_full = max(2, int(4 * max(scale_x, scale_y)))
         for i in range(len(phys_points) - 1):
-            draw.line([phys_points[i], phys_points[i+1]], fill="red", width=stroke_width, joint="curve")
-        # Close the loop
-        draw.line([phys_points[-1], phys_points[0]], fill="red", width=stroke_width, joint="curve")
+            draw.line([phys_points[i], phys_points[i+1]], fill="red", width=stroke_width_full, joint="curve")
+        draw.line([phys_points[-1], phys_points[0]], fill="red", width=stroke_width_full, joint="curve")
 
     # Generate location hint
     center_x = (min_x + max_x) / 2
