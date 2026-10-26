@@ -5,6 +5,7 @@ A TinyDB wrapper that stores interaction history (questions, answers, timestamps
 """
 
 import os
+import sys
 from sqlalchemy import create_engine, text, func, desc
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import OperationalError
@@ -14,10 +15,15 @@ from datetime import datetime
 
 logger = setup_logger("DatabaseService")
 
+def _get_project_root():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 class DatabaseService:
     def __init__(self, db_url=None):
         if db_url is None:
-            data_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+            data_dir = os.path.join(_get_project_root(), "data")
             os.makedirs(data_dir, exist_ok=True)
             db_path = os.path.join(data_dir, "interactions.db").replace('\\', '/')
             self.db_url = f"sqlite:///{db_path}"
@@ -266,7 +272,7 @@ class DatabaseService:
                     self._remove_image_file(img_p)
 
                 # Also clean up any orphaned capture images in data/images
-                data_images_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "images")
+                data_images_dir = os.path.join(_get_project_root(), "data", "images")
                 if os.path.exists(data_images_dir):
                     for fname in os.listdir(data_images_dir):
                         if fname.startswith("img_") and fname.endswith(".png"):

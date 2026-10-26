@@ -5,6 +5,7 @@ This module contains the central AppController class which manages the state,
 handles UI interactions, captures the screen, and communicates with the AI backend.
 """
 import os
+import sys
 from PySide6.QtCore import QObject, QTimer, QPoint, QRect, QThread, Signal
 from PySide6.QtGui import QGuiApplication, QCursor
 from PySide6.QtWidgets import QApplication
@@ -15,6 +16,8 @@ from ui.input_box import InputBox
 from ui.history_window import HistoryWindow
 from ui.help_window import HelpWindow
 from ui.qr_share_window import QRShareWindow
+from ui.diff_hud import DiffHudWidget
+from ui.inline_code_review import InlineCodeReviewWidget
 from core.voice_listener import VoiceListener
 from core.tts_service import TTSService
 from animation.cursor_follow import CursorTracker
@@ -33,6 +36,8 @@ from utils.window_manager import get_active_window_title
 from database.service import DatabaseService
 from database.models import InteractionType
 import pyperclip
+import pyautogui
+from ai.code_fix_worker import CodeFixWorker
 import time
 import uuid
 
@@ -154,6 +159,9 @@ class AppController(QObject):
         self.camera_preview = CameraPreviewWidget()
         self.qr_share_window = QRShareWindow()
         self.qr_share_window.text_received.connect(self._on_qr_text_received)
+        self.diff_hud = DiffHudWidget()
+        self.inline_review = InlineCodeReviewWidget()
+        self.inline_review.accepted.connect(self._apply_accepted_code_fix)
         
         self.input_box.submitted.connect(self.on_input_box_submitted)
         self.bubble.followup_submitted.connect(self.on_followup_submitted)
@@ -175,6 +183,7 @@ class AppController(QObject):
         # AI Client
         self.ai_client = GeminiClient()
         self.local_ai_client = LocalAIClient()
+        self.code_fix_worker = None
         
         # TTS Service
         self.tts = TTSService()
@@ -201,6 +210,9 @@ class AppController(QObject):
         self.change_state(AppState.IDLE)
 
         intro_file = os.path.join("data", "intro_greeting.wav")
+        if not os.path.exists(intro_file) and hasattr(sys, "_MEIPASS"):
+            intro_file = os.path.join(sys._MEIPASS, "data", "intro_greeting.wav")
+
         if os.path.exists(intro_file):
             logger.info("Playing zero-latency cached intro greeting...")
             if self.tts.play_file(intro_file):
@@ -513,6 +525,126 @@ class AppController(QObject):
         except Exception:
             QGuiApplication.clipboard().setText(text)
         logger.info(f"QR text received and copied to clipboard: {text[:60]}")
+        
+    def on_code_fix_hotkey(self):
+        """
+        Ctrl+Alt+F: Automatic Code Error Correction via qwen2.5-coder:3b.
+        Copies the highlighted code, runs local AI code correction,
+        and automatically replaces it in the active editor.
+        """
+        logger.info("Code Fix hotkey pressed!")
+        if hasattr(self, 'code_fix_worker') and self.code_fix_worker and self.code_fix_worker.isRunning():
+            logger.warning("Code fix already in progress...")
+            return
+
+        # Short pause so physical modifier keys (Ctrl, Alt) are released before simulating Ctrl+C
+        QTimer.singleShot(150, self._trigger_copy_and_fix)
+
+    def _trigger_copy_and_fix(self):
+        prev_clip = ""
+        try:
+            prev_clip = pyperclip.paste()
+        except Exception:
+            pass
+
+        # Clear clipboard to cleanly detect newly copied text
+        try:
+            pyperclip.copy("")
+        except Exception:
+            pass
+
+        # Send Ctrl+C to copy selected code from active editor
+        try:
+            pyautogui.hotkey('ctrl', 'c')
+        except Exception as e:
+            logger.error(f"Failed to send Ctrl+C: {e}")
+
+        # Wait 100ms for OS clipboard to settle
+        QTimer.singleShot(100, lambda: self._process_code_fix_selection(prev_clip))
+
+    def _process_code_fix_selection(self, prev_clip: str):
+        code_text = ""
+        try:
+            code_text = pyperclip.paste()
+        except Exception:
+            pass
+
+        # Check if the user had an active text selection, or if we fallback to full-file Ctrl+A
+        is_full_file = False
+        if not code_text or not code_text.strip():
+            logger.info("No active text selection detected. Attempting full-file capture via Ctrl+A...")
+            try:
+                pyautogui.hotkey('ctrl', 'a')
+                time.sleep(0.06)
+                pyautogui.hotkey('ctrl', 'c')
+                time.sleep(0.08)
+                code_text = pyperclip.paste()
+                if code_text and code_text.strip():
+                    is_full_file = True
+            except Exception as e:
+                logger.error(f"Failed fallback Ctrl+A capture: {e}")
+
+        if not code_text or not code_text.strip():
+            logger.warning("No code detected to fix.")
+            self.tts.speak("Please select the code first.")
+            return
+
+        self._code_fix_orig = code_text
+        self._code_fix_is_full_file = is_full_file
+        logger.info(f"Initiating auto code fix on snippet ({len(code_text)} chars, FullFile: {is_full_file})...")
+        cursor_pos = QCursor.pos()
+        self.target_pos = QPoint(cursor_pos.x() + 30, cursor_pos.y() + 30)
+        
+        # Audio feedback only — no intrusive speech bubble over user's editor
+        self.change_state(AppState.PROCESSING)
+        if hasattr(self, "bubble"):
+            self.bubble.hide()
+        self.tts.speak("Applying the fix")
+
+        self.code_fix_worker = CodeFixWorker(code_text)
+        self.code_fix_worker.finished.connect(self._on_code_fix_finished)
+        self.code_fix_worker.error.connect(self._on_code_fix_error)
+        self.code_fix_worker.start()
+
+    def _on_code_fix_finished(self, result: dict):
+        fixed_code = result.get("fixed", "")
+        if not fixed_code:
+            self._on_code_fix_error("No corrected code returned.")
+            return
+
+        self.change_state(AppState.IDLE)
+        orig_text = getattr(self, "_code_fix_orig", "")
+        cursor_pos = QCursor.pos()
+        logger.info("Code fix ready. Displaying inline review with [ Accept ] button...")
+        self.inline_review.show_review(orig_text, fixed_code, cursor_pos)
+
+    def _apply_accepted_code_fix(self, fixed_code: str):
+        logger.info("Accept button clicked! Pasting fix into active editor...")
+        try:
+            pyperclip.copy(fixed_code)
+        except Exception:
+            QGuiApplication.clipboard().setText(fixed_code)
+
+        def do_paste():
+            try:
+                if getattr(self, "_code_fix_is_full_file", False):
+                    # Re-select all text immediately before paste to guarantee clean full-file replacement
+                    pyautogui.hotkey('ctrl', 'a')
+                    time.sleep(0.04)
+                pyautogui.hotkey('ctrl', 'v')
+            except Exception as e:
+                logger.error(f"Failed to paste fixed code: {e}")
+            
+            self.change_state(AppState.IDLE)
+            # Announce completion via voice
+            self.tts.speak("Errors are fixed")
+
+        QTimer.singleShot(80, do_paste)
+
+    def _on_code_fix_error(self, err_msg: str):
+        logger.error(f"Code fix error: {err_msg}")
+        self.change_state(AppState.IDLE)
+        self.tts.speak("Could not fix the code")
         
     def on_voice_error(self, err: str):
         logger.error(f"Voice input error: {err}")

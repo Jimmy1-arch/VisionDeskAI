@@ -1,0 +1,51 @@
+{
+  "name": "clicky-coder",
+  "displayName": "Clicky Coder (Local AI Code Fix)",
+  "description": "Instant inline code error correction powered by local Qwen Coder in Ollama with native red/green inline diffs and Accept button.",
+  "version": "1.0.0",
+  "publisher": "VisionDesk",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Machine Learning"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "clickyCoder.fixCode",
+        "title": "Clicky: Auto-Fix Code Error (Ctrl+Alt+F)"
+      },
+      {
+        "command": "clickyCoder.acceptFix",
+        "title": "Clicky: Accept Fix"
+      },
+      {
+        "command": "clickyCoder.rejectFix",
+        "title": "Clicky: Reject Fix"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "clickyCoder.fixCode",
+        "key": "ctrl+alt+f",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "clickyCoder.acceptFix",
+        "key": "alt+enter",
+        "when": "editorTextFocus && clickyCoderHasActiveReview"
+      },
+      {
+        "command": "clickyCoder.rejectFix",
+        "key": "escape",
+        "when": "editorTextFocus && clickyCoderHasActiveReview"
+      }
+    ]
+  }
+}

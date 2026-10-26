@@ -19,6 +19,7 @@ class LocalAIClient:
     def __init__(self):
         host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
         self.model = os.environ.get("OLLAMA_MODEL", "qwen2.5vl:3b")
+        self.coder_model = os.environ.get("OLLAMA_CODER_MODEL", "qwen2.5-coder:3b")
         self.client = Client(host=host)
         self.is_warmed_up = False
         
@@ -133,10 +134,16 @@ class LocalAIClient:
             b64_img = base64.b64encode(image_bytes).decode('utf-8')
             messages[-1]["images"] = [b64_img]
 
-        logger.info(f"Sending request to Ollama (Vision: {use_vision})...")
+        model_to_use = self.model
+        if not use_vision and getattr(self, "coder_model", None):
+            code_keywords = ["code", "bug", "error", "traceback", "syntax", "function", "fix this", "debug", "python", "javascript", "typescript", "cpp", "c++", "java"]
+            if any(kw in prompt.lower() for kw in code_keywords):
+                model_to_use = self.coder_model
+
+        logger.info(f"Sending request to Ollama using model '{model_to_use}' (Vision: {use_vision})...")
         try:
             response = self.client.chat(
-                model=self.model,
+                model=model_to_use,
                 messages=messages,
                 stream=True,
                 keep_alive="30m",

@@ -22,6 +22,10 @@ def main():
     Initializes environment variables, logging, the Qt application loop, 
     and binds global hotkeys to the controller's actions.
     """
+    # When running as a PyInstaller executable, ensure CWD is the executable's directory
+    if getattr(sys, 'frozen', False):
+        os.chdir(os.path.dirname(sys.executable))
+
     # Load environment variables from a .env file if present
     load_dotenv()
     
@@ -66,6 +70,7 @@ def main():
     hotkey_mgr.help_hotkey_pressed.connect(controller.on_help_hotkey)
     hotkey_mgr.dismiss_hotkey_pressed.connect(controller.on_dismiss_hotkey)
     hotkey_mgr.qr_share_hotkey_pressed.connect(controller.on_qr_share_hotkey)
+    hotkey_mgr.code_fix_hotkey_pressed.connect(controller.on_code_fix_hotkey)
     
     # Start listening for global hotkeys in a separate thread
     try:
