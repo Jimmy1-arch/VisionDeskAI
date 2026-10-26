@@ -179,40 +179,33 @@ class AppController(QObject):
         self.tts.finished.connect(self.on_tts_finished)
         self.tts.started.connect(self.on_tts_started)
         
-        # Onboarding Tutorial: trigger if not yet completed, or if requested via --onboarding
-        import sys
-        if not os.path.exists('.onboarding_done') or '--onboarding' in sys.argv:
-            logger.info("Onboarding pending. Triggering onboarding voice greeting in 1 second...")
-            QTimer.singleShot(1000, self.start_tutorial)
+        # Startup voice introduction: plays whenever the program launches
+        logger.info("Triggering startup voice greeting in 800ms...")
+        QTimer.singleShot(800, self.start_tutorial)
             
     def start_tutorial(self):
         """
-        Personalized onboarding greeting that gives VisionDesk AI a warm, companion-like
-        feel (like Jarvis) while immediately teaching the user the core hotkeys.
+        Personalized startup greeting that gives VisionDesk AI a warm, companion-like
+        feel (like Jarvis) every time it launches, reminding the user of the core hotkeys.
         """
-        logger.info("Starting onboarding voice greeting...")
-        try:
-            with open('.onboarding_done', 'w') as f:
-                f.write('done')
-        except Exception as e:
-            logger.warning(f"Failed to record onboarding status: {e}")
-
+        logger.info("Starting startup voice greeting...")
         self.is_voice_mode = False
         cursor_pos = QCursor.pos()
         self.target_pos = QPoint(cursor_pos.x() + 30, cursor_pos.y() + 30)
         self.assistant.move(self.target_pos)
         self.assistant.show()
-
-        spoken_greeting = (
-            "Hello! I am VisionDesk AI, your personal desktop companion. "
-            "Whenever you need help, hold Control Q to talk with me, or press Control Space to type. "
-            "You can also press Control Shift D to outline any area on your screen. "
-            "I am right here with you, ready whenever you are!"
-        )
-
         self.bubble.hide()
         self.change_state(AppState.IDLE)
-        logger.info(f"Speaking onboarding greeting: '{spoken_greeting[:50]}...'")
+
+        spoken_greeting = (
+            "Hi! I am VisionDesk AI, your personal desktop assistant. "
+            "I am ready whenever you need me. "
+            "Hold Control Q to talk with me, press Control Space to type, "
+            "or press Control Shift D to draw around any area on your screen. "
+            "How can I help you today?"
+        )
+
+        logger.info(f"Speaking startup greeting: '{spoken_greeting[:50]}...'")
         self.tts.speak(spoken_greeting)
         
     def change_state(self, state: AppState):
