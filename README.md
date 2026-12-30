@@ -13,11 +13,11 @@
 
 ---
 
-## 🙋‍♂️ What is VisionDeskAI?
+## 🙋‍♂️ What is Cursor?
 
 **Have you ever wished you could just talk to your computer and have it show you exactly where to click?**
 
-**VisionDeskAI** is a smart, transparent assistant that lives on your Windows desktop. It can see what's on your screen, listen to your questions, and physically guide your mouse to the right buttons or settings. 
+**Cursor** is a smart, transparent assistant that lives on your Windows desktop. It can see what's on your screen, listen to your questions, and physically guide your mouse to the right buttons or settings. 
 
 Instead of just giving you a text answer, it draws a glowing UI element on your screen pointing to the exact button you need to click, while explaining the steps out loud.
 
@@ -36,7 +36,6 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 - 👁️ **Computer Vision Integration**: Captures high-speed desktop screenshots and uses Google Gemini to locate buttons, menus, and text on your screen.
 - 💻 **Desktop UI Integration**: A sleek, unobtrusive, transparent UI built on PySide6 that floats seamlessly over your workspace.
 - 🗣️ **Ultra-Low Latency TTS with Pre-Warming**: Pipelined audio generation using Microsoft Edge TTS with concurrent connection pre-warming and gapless hardware audio buffering (`pygame.mixer.Channel.queue()`).
-- 📱 **Universal QR Share (Cross-Device Clipboard)**: Instant bidirectional text and link transfer between PC and smartphone via dynamic QR codes and real-time streaming listener (`Ctrl + Shift + Q`).
 - 🖼️ **Image & Screenshot Paste Support**: Multimodal queries supporting direct clipboard screenshot paste (`Ctrl + V`), right-click context menu, or file drag-and-drop directly into the input bar (`Ctrl + Space`).
 - ⚡ **Zero-Latency Capture**: Pre-fetches screenshots the millisecond you stop speaking for lightning-fast AI vision.
 - 🖥️ **Multi-Monitor Support**: Automatically detects which monitor your mouse is on and seamlessly scales AI coordinates to that specific screen.
@@ -49,7 +48,7 @@ Instead of just giving you a text answer, it draws a glowing UI element on your 
 
 ## 🏗️ System Architecture
 
-VisionDeskAI follows a **Component-Based, Event-Driven Desktop Architecture**. It acts as a thick client connecting to Cloud AI APIs and Local Ollama models while maintaining a fluid 60fps interface.
+Cursor follows a **Component-Based, Event-Driven Desktop Architecture**. It acts as a thick client connecting to Cloud AI APIs and Local Ollama models while maintaining a fluid 60fps interface.
 
 ```mermaid
 graph TD
@@ -58,13 +57,11 @@ graph TD
         Widget[Floating Assistant Widget]
         Bubble[Speech Bubble Widget]
         InputBox[Image & Text Input Box]
-        QRShare[Universal QR Share Window]
         Cam[Camera Preview Widget]
         Hist[History Browser UI]
         UI --- Widget
         UI --- Bubble
         UI --- InputBox
-        UI --- QRShare
         UI --- Cam
         UI --- Hist
     end
@@ -161,7 +158,7 @@ sequenceDiagram
 
 ### 2. Coordinate Normalization Algorithm
 
-When Gemini analyzes the screenshot, it returns a bounding box normalized from `0` to `1000`. VisionDeskAI translates this back into absolute screen coordinates to ensure pinpoint accuracy on any display resolution.
+When Gemini analyzes the screenshot, it returns a bounding box normalized from `0` to `1000`. Cursor translates this back into absolute screen coordinates to ensure pinpoint accuracy on any display resolution.
 
 ```mermaid
 flowchart LR
@@ -173,7 +170,7 @@ flowchart LR
 
 ### 3. Dual Vision Modes (Blue vs. Red)
 
-VisionDeskAI contains two distinct visual reasoning engines that you can toggle on the fly using `Ctrl + Shift + C`. 
+Cursor contains two distinct visual reasoning engines that you can toggle on the fly using `Ctrl + Shift + C`. 
 
 **🔵 Blue Mode (Default)**
 * **Input Source**: High-speed internal Desktop Screen Capture (`mss` library).
@@ -185,7 +182,7 @@ VisionDeskAI contains two distinct visual reasoning engines that you can toggle 
 
 **🟢 Local Mode (100% Offline)**
 * **Dependencies**: Requires [Ollama](https://ollama.com/) running locally with the `qwen2.5vl:3b` model.
-* **Behavior**: Toggle this mode with `Ctrl + Shift + L`. When active, VisionDeskAI runs completely offline without sending any data to Gemini or AssemblyAI. It uses `faster-whisper` for local voice transcription, `qwen2.5vl:3b` for vision/text reasoning, and `pyttsx3` for local text-to-speech. Perfect for privacy-sensitive tasks!
+* **Behavior**: Toggle this mode with `Ctrl + Shift + L`. When active, Cursor runs completely offline without sending any data to Gemini or AssemblyAI. It uses `faster-whisper` for local voice transcription, `qwen2.5vl:3b` for vision/text reasoning, and `pyttsx3` for local text-to-speech. Perfect for privacy-sensitive tasks!
 * **Setup**: 
   1. Install Ollama.
   2. Run `ollama pull qwen2.5vl:3b`.
@@ -219,19 +216,7 @@ You can ask follow-up questions within the exact same context directly inside th
 * **Smooth Audio Playback (TTS)**: Follow-up responses are read aloud sentence-by-sentence with real-time text-to-speech audio, cleanly interrupting prior speech.
 * **Keyboard Friendly**: Press `Enter` to submit, or `Esc` to cancel and return to the bubble view at any time.
 
-### 7. 📱 Universal QR Share (Cross-Device Clipboard)
-
-Need to quickly move an AI answer to your phone, or send text/links from your phone directly to your PC? VisionDeskAI includes a built-in bidirectional QR Share tool accessible anytime via **`Ctrl + Shift + Q`**:
-
-* **Send to Phone (Mode A)**:
-  - If an AI answer was just generated, pressing `Ctrl + Shift + Q` immediately stages that answer and displays a scannable QR code.
-  - Scan it with your phone's native camera app to instantly read, copy, or open the link on your mobile browser — **zero mobile apps or installations required**.
-* **Receive from Phone (Mode B)**:
-  - Switch to the "Receive from Phone" tab to reveal a dynamic QR code connected to an encrypted, randomized push listener.
-  - Point your phone camera at the code, type or paste any text or URL on your phone's browser, and hit Submit.
-  - The text is pushed in real-time straight into your PC's system clipboard with a subtle desktop confirmation toast!
-
-### 8. 🖼️ Multimodal Screenshot & Image Paste Support
+### 7. 🖼️ Multimodal Screenshot & Image Paste Support
 
 When using the floating query box (**`Ctrl + Space`**), you aren't limited to full-screen captures or text:
 
@@ -240,9 +225,9 @@ When using the floating query box (**`Ctrl + Space`**), you aren't limited to fu
 * **Right-Click Context Menu**: Right-click the input bar to access **"Paste Screenshot / Image"**.
 * **Ask Targeted Questions**: Type a specific question alongside your pasted image (e.g., *"What error is shown here?"* or *"Summarize this diagram"*), or submit immediately to receive an instant concise breakdown.
 
-### 9. ⚡ Ultra-Low Latency TTS with Concurrent Pre-Warming
+### 8. ⚡ Ultra-Low Latency TTS with Concurrent Pre-Warming
 
-VisionDeskAI achieves near-instantaneous spoken responses with an advanced speech synthesis architecture:
+Cursor achieves near-instantaneous spoken responses with an advanced speech synthesis architecture:
 
 * **Connection Pre-Warming**: The moment a user submits a prompt, TTSService pre-warms DNS resolution and TLS connections to Microsoft Edge TTS concurrently in the background while the LLM is still reasoning.
 * **Smart Sentence Chunking**: Text is split on sentence terminals and protected against false breaks (decimals like `3.14`, abbreviations like `e.g.`, and numbered lists are preserved).
@@ -280,7 +265,7 @@ pip install -r requirements.txt
 
 ### 3. API Configuration
 
-VisionDeskAI acts as a client that connects to Cloud AI APIs and supports offline local models.
+Cursor acts as a client that connects to Cloud AI APIs and supports offline local models.
 
 Create a `.env` file in the root directory:
 
@@ -314,7 +299,6 @@ Once the app is running in the background, use these global hotkeys from anywher
 | `Ctrl + Shift + C` | **Toggle Red Mode** | Switches to physical webcam interaction mode. |
 | `Ctrl + Shift + L` | **Toggle Local Mode** | Switches to 100% offline local model execution via Ollama (`qwen2.5vl:3b`). |
 | `Ctrl + Shift + D` | **Draw to Ask** | Draw a freehand loop on your screen to isolate an area and ask specifically about it (dimming surrounding context). |
-| `Ctrl + Shift + Q` | **Universal QR Share** | Opens the QR Share window to transfer text/links between PC and smartphone clipboard. |
 | `Ctrl + H` | **View History** | Opens the interaction history browser window to view past sessions. |
 | `Ctrl + /` | **Help Guide** | Opens the help guide window to view hotkeys and modes. |
 | `Ctrl + Shift + X` | **Dismiss Bubble** | Immediately dismisses a persistent AI response bubble if one is shown. |
@@ -327,7 +311,7 @@ Once the app is running in the background, use these global hotkeys from anywher
 If you wish to fork or modify the code, here is a quick breakdown of the module domains:
 
 - `core/`: The nervous system. Contains the `AppController` which manages state transitions, handles asynchronous QThread workers, and interfaces with hardware inputs. Contains `TTSService` with gapless audio queueing and pre-warming.
-- `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`, `InputBox` with image paste support, `QRShareWindow`, `HistoryWindow`, `HelpWindow`).
+- `ui/`: The visual presentation layer. Entirely custom-drawn PySide6 frameless widgets (`AssistantWidget`, `SpeechBubble`, `InputBox` with image paste support, `HistoryWindow`, `HelpWindow`).
 - `database/`: Contains the SQLAlchemy ORM definitions (`models.py`) and repository logic (`service.py`) for local SQLite data persistence.
 - `ai/`: Handles external LLM communications (Gemini, Ollama), multi-step prompting, structured formatting, and anti-repetition stream cleaners.
 - `capture/`: Interfaces with the OS to capture high-speed screenshots using the `mss` library and webcam frames via `opencv-python`.
@@ -344,7 +328,6 @@ Feel free to check out the [issues page](https://github.com/Jimmy1-arch/VisionDe
 
 **Roadmap & Active Milestones:**
 - [x] Local LLM & Vision Support (Ollama `qwen2.5vl:3b`)
-- [x] Bidirectional Universal QR Share for mobile cross-network clipboard
 - [x] Multimodal image & screenshot paste in floating input bar
 - [x] Ultra-low latency TTS with concurrent Edge-TTS pre-warming and gapless hardware queue
 - [ ] Automated desktop action execution (clicking / typing macros)
@@ -355,3 +338,5 @@ Feel free to check out the [issues page](https://github.com/Jimmy1-arch/VisionDe
 
 This project is open-sourced under the [MIT License](LICENSE).
 
+#   C u r s o r  
+ 
